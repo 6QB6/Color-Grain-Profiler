@@ -24,6 +24,8 @@ namespace ColorGrain
         [SerializeField] private Shader stimulusShader = null;
         [SerializeField] private Font koreanFont = null;
         [SerializeField] private StudySettings settings = new StudySettings();
+        [SerializeField, Min(0f), Tooltip("Cycles per second for each mosaic tile's color. Zero keeps tile colors fixed.")]
+        private float mosaicColorCyclesPerSecond = .035f;
         [SerializeField] private bool forceEditorDebug = false;
         [SerializeField] private bool displayColorCalibrated = false;
         [SerializeField, TextArea] private string displayCalibrationNotes = "";
@@ -275,6 +277,7 @@ namespace ColorGrain
                 storage = opened;
                 production = headset;
                 panel.SetSeed(storage.Plan.mosaicSeed);
+                panel.SetMosaicColorRate(mosaicColorCyclesPerSecond);
                 if (!production)
                     eyeCamera.GetUniversalAdditionalCameraData().allowXRRendering = false;
                 stage = storage.FirstUnfinished == storage.Plan.trials.Length ? Stage.Complete : Stage.Instructions;
@@ -315,6 +318,7 @@ namespace ColorGrain
                 eyeTextureHeight = headset ? XRSettings.eyeTextureHeight : 0,
                 hdr = eyeCamera.allowHDR, postProcessing = eyeCamera.GetUniversalAdditionalCameraData().renderPostProcessing,
                 msaaAllowed = eyeCamera.allowMSAA, dynamicResolutionAllowed = eyeCamera.allowDynamicResolution,
+                mosaicColorCyclesPerSecond = mosaicColorCyclesPerSecond,
                 displayColorCalibrated = headset && displayColorCalibrated, displayCalibrationNotes = displayCalibrationNotes,
                 inputMode = headset ? "XR Input System" : "desktop keyboard"
             };

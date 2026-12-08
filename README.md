@@ -1,10 +1,10 @@
 # Color Grain Profiler
 
-This Unity project adapts the color perception experiment by Koenderink, van Doorn, Braun, and Gegenfurtner (2026) to VR. It measures each participant's threshold for a notable qualitative difference (NQD) between a reference color and a comparison color. It produces absolute sRGB radii and individual ellipsoids for downstream models. See the Methods section on pages 4–6 and Figure 2 for the original study conditions. [Journal of Vision paper](https://doi.org/10.1167/jov.26.9.3)
+This Unity project adapts the color perception experiment by Koenderink, van Doorn, Braun, and Gegenfurtner (2026) to VR. It measures each participant's threshold for a notable qualitative difference (NQD) between a reference color and a comparison color. It produces absolute sRGB radii and individual ellipsoids for downstream models. See the Methods section on pages 4–6 and Figure 2 for the original study conditions. 
 
 ## Running the experiment
 
-1. Open `Assets/Scenes/ColorGrainExperiment.unity` in Unity **2022.3.62f3** and enter Play mode. `ColorGrainExperiment` is the first scene in the build list, followed by the existing `SampleScene`.
+1. Open `Assets/Scenes/ColorGrainExperiment.unity` in Unity **2022.3.62f3** and enter Play mode. `ColorGrainExperiment` is the only scene in the build list.
 2. For VR, check that the OpenXR runtime is active, the headset is tracked, and the controller profile supports thumbsticks and buttons. The project uses **URP 14.0.12**, **Linear Color Space**, **Input System 1.14.0**, **XR Management 4.5.1**, **OpenXR 1.14.3**, and **XR Interaction Toolkit 3.1.2**. The scene uses the Starter Assets `XR Origin (XR Rig)` and its tracking inputs. The scene disables rig locomotion, turning, teleportation, and interaction scripts.
 3. Enter a participant ID of 1–24 characters. Start with a letter or digit, then use letters, digits, underscores, or hyphens. IDs are saved in uppercase. Re-enter the same ID in the same data mode to resume.
 4. After the instructions, face forward and align the panel using the high-contrast screen. Check the distance while holding that position. Confirm when the **thin black outline appears continuous in both eyes**. The panel stays fixed at that position. The researcher can configure viewing distance, input, mosaic settings, and color calibration status and notes in the `Color Grain Experiment` component.
@@ -30,11 +30,13 @@ In the Editor, the same trial flow runs with keyboard controls when headset trac
 | --- | --- | --- |
 | Viewing conditions | Dark room, calibrated MacBook Liquid Retina XDR display, binocular viewing, and a comfortable reading distance. | Seated viewing with a fixed planar panel, black surroundings, and the same colors rendered to both eyes. Default distance is 1.25 m and the panel spans 26° × 17°. Alignment allows ±5 cm in distance and up to 3° each for panel-normal and gaze offsets. |
 | Stimulus | Adjustable central disk with a 5° diameter, fixed reference ring with a 10° outer diameter, and a 4 arcmin black outline. | Physical disk and ring diameters use `2d·tan(θ/2)`. The outline width is the radial difference between the disk edge and the angle 4 arcmin farther out. The geometry is independent of pixel size. |
-| Mosaic | Dynamic Voronoi mosaic sampled from a distribution of natural surface colors. | A replaceable palette of 16 approximate sRGB colors. The default grid is 30 × 18, and sites move by up to ±0.25 cell widths at 0.045 Hz. A participant-specific seed fixes the site and color assignments. The animation phase carries across main trials and excludes time spent in practice or alignment. |
+| Mosaic | Dynamic Voronoi mosaic sampled from a distribution of natural surface colors. | A replaceable palette of 16 approximate sRGB colors. The default grid is 30 × 18, and sites move by up to ±0.25 cell widths at 0.045 Hz. Thin, antialiased dark outlines follow the tile boundaries. Each tile blends between two palette colors at 0.035 Hz, with a seeded phase offset so tiles change at different times. The animation phase carries across main trials and excludes time spent in practice or alignment. |
 | Color coordinates | Comparison colors are adjusted and measured in sRGB-encoded RGB coordinates. | Reference colors, calculations, and logs use gamma-encoded sRGB [0,1]. In a Linear project, the CPU decodes IEC sRGB once and passes the values as vectors. The unlit shader writes linear output to the Unity/XR render target. Camera HDR, HDR output, post-processing, MSAA, and dynamic resolution are disabled. |
 | Measurement | Adjust in both directions and go past the NQD before recording five turning points per side. Reference colors and axes are randomized across five sessions. | Alternate between the positive and negative sides. Confirm with a physical button. The default stick speed is 0.10 sRGB units per second, with a dead zone of 0.20. One practice trial records one repetition per side. A participant-specific seed shuffles the main trials, which are split into five groups of 49. |
 
 The reference colors are the 27 points of `{0.2, 0.5, 0.8}³` and the 8 points of `{0.35, 0.65}³`. The axes are `(1,0,0)`, `(0,1,0)`, `(0,0,1)`, `(1,1,1)`, `(1,1,-1)`, `(1,-1,1)`, and `(-1,1,1)`. With unit vector `u`, the comparison color follows `c(t) = c₀ + t·u`. The app limits the scalar `t` to the intersection of the ranges permitted by all three channels. The participant sees direction cues and progress.
+
+Set **Mosaic Color Cycles Per Second** on the `Color Grain Experiment` component before opening a participant ID. Use `0` for fixed tile colors. The app records the color rate per run, so keep it consistent across sessions when collecting under the same conditions.
 
 ## Data storage and analysis
 
@@ -43,7 +45,7 @@ The Unity Console prints the absolute data path. On Windows, the default is `%US
 | File in the participant directory | Contents |
 | --- | --- |
 | `plan.json` in `study/<ID>/` or `debug/<ID>/` | Participant seed, full trial order and session split, sRGB reference colors, axes, scalar gamut bounds, visual angles, input, distance, mosaic seed, speed, and palette. |
-| `runs/<runId>.json` | Per-run headset model, XR display, tracking mode, rendering resolution, Unity/URP and graphics settings, color space, input mode, and researcher-recorded color calibration status and notes. |
+| `runs/<runId>.json` | Per-run headset model, XR display, tracking mode, rendering resolution, Unity/URP and graphics settings, color space, input mode, mosaic color rate, and researcher-recorded color calibration status and notes. |
 | `alignments/*.json` | Target distance, measured center-eye position and panel pose, panel-normal and gaze offsets, estimated thickness in pixels of the 4 arcmin outline, and visibility confirmation. |
 | `trials/trial-NNN.0.json`, `trials/trial-NNN.1.json` | Alternating raw checkpoints for each trial. Use the file with the **highest `revision`** as the complete record. `events` includes the participant, session and trial IDs, reference color, axis and unit vector, side and repetition number, `t`, comparison color, UTC timestamp, gamut contact, and response validity. |
 | `practice/<runId>/` | Separate raw practice logs. Once practice is complete, relaunching with the same ID takes the participant to main-study setup. |

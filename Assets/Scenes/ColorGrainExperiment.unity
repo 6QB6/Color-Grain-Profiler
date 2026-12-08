@@ -204,6 +204,7 @@ MonoBehaviour:
     - {x: 0.52, y: 0.47, z: 0.53}
     - {x: 0.79, y: 0.76, z: 0.71}
     - {x: 0.9, y: 0.87, z: 0.78}
+  mosaicColorCyclesPerSecond: 0.035
   forceEditorDebug: 0
   displayColorCalibrated: 0
   displayCalibrationNotes:

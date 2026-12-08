@@ -12,6 +12,7 @@ Shader "ColorGrain/Stimulus"
         [HideInInspector] _Seed ("Mosaic seed", Float) = 0
         [HideInInspector] _MosaicSeconds ("Active mosaic time", Float) = 0
         [HideInInspector] _MosaicRate ("Mosaic cycles per second", Float) = 0.045
+        [HideInInspector] _MosaicColorRate ("Mosaic color cycles per second", Float) = 0
         [HideInInspector] _Mode ("Panel mode", Float) = 0
     }
 
@@ -45,6 +46,7 @@ Shader "ColorGrain/Stimulus"
                 float _Seed;
                 float _MosaicSeconds;
                 float _MosaicRate;
+                float _MosaicColorRate;
                 float _Mode;
             CBUFFER_END
 
@@ -86,12 +88,21 @@ Shader "ColorGrain/Stimulus"
                 return (value & 0x00ffffffu) / 16777216.0;
             }
 
+            float3 MosaicPaletteColor(uint paletteIndex)
+            {
+                float2 paletteUv = float2((paletteIndex + 0.5) / _PaletteCount, 0.5);
+                return SAMPLE_TEXTURE2D_LOD(_PaletteTexture, sampler_PaletteTexture, paletteUv, 0).rgb;
+            }
+
             float3 Mosaic(float2 uv)
             {
                 float2 position = uv * _Grid.xy;
                 int2 baseCell = (int2)floor(position);
                 float nearest = 10.0;
-                uint paletteIndex = 0;
+                float nextNearest = 10.0;
+                float2 nearestSite = 0.0;
+                float2 nextSite = 0.0;
+                uint nearestSeed = 0;
                 float timeAngle = 6.283185307 * frac(_MosaicSeconds * _MosaicRate);
                 [unroll] for (int y = -1; y <= 1; ++y)
                 [unroll] for (int x = -1; x <= 1; ++x)
@@ -103,12 +114,40 @@ Shader "ColorGrain/Stimulus"
                     float distanceSquared = dot(position - site, position - site);
                     if (distanceSquared < nearest)
                     {
+                        nextNearest = nearest;
+                        nextSite = nearestSite;
                         nearest = distanceSquared;
-                        paletteIndex = HashMosaicCell(seed ^ 0x9e3779b9u) % (uint)_PaletteCount;
+                        nearestSite = site;
+                        nearestSeed = seed;
+                    }
+                    else if (distanceSquared < nextNearest)
+                    {
+                        nextNearest = distanceSquared;
+                        nextSite = site;
                     }
                 }
-                float2 paletteUv = float2((paletteIndex + 0.5) / _PaletteCount, 0.5);
-                return SAMPLE_TEXTURE2D_LOD(_PaletteTexture, sampler_PaletteTexture, paletteUv, 0).rgb;
+
+                // The squared distances are equal at the shared edge. Use the
+                // local pixel footprint to filter a thin line as the sites move.
+                float2 siteDelta = nextSite - nearestSite;
+                float2 screenGradient = 2.0 * float2(
+                    dot(siteDelta, ddx(position)), dot(siteDelta, ddy(position)));
+                float edgePixels = (nextNearest - nearest) / max(length(screenGradient), 0.000001);
+                float outline = 0.65 * saturate(1.0 - edgePixels);
+
+                uint count = (uint)_PaletteCount;
+                uint first = HashMosaicCell(nearestSeed ^ 0x9e3779b9u) % count;
+                float3 baseColor = MosaicPaletteColor(first);
+                if (_MosaicColorRate > 0.0 && count >= 2u)
+                {
+                    uint offset = 1u + HashMosaicCell(nearestSeed ^ 0x85ebca6bu) % (count - 1u);
+                    uint second = (first + offset) % count;
+                    float phase = MosaicUnitInterval(HashMosaicCell(nearestSeed ^ 0xc2b2ae35u));
+                    float angle = 6.283185307 * frac(_MosaicSeconds * _MosaicColorRate + phase);
+                    float blend = 0.5 - 0.5 * cos(angle);
+                    baseColor = lerp(baseColor, MosaicPaletteColor(second), blend);
+                }
+                return baseColor * (1.0 - outline);
             }
 
             float4 Frag(Varyings input) : SV_Target

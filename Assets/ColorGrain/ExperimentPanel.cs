@@ -105,6 +105,8 @@ namespace ColorGrain
 
         public void SetSeed(int seed) => material.SetFloat("_Seed", seed);
 
+        public void SetMosaicColorRate(float rate) => material.SetFloat("_MosaicColorRate", rate);
+
         public void Present(DisplayMode mode, string center, string direction, string counter, string status)
         {
             material.SetFloat("_Mode", (float)mode);

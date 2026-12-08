@@ -35,6 +35,7 @@ namespace ColorGrain
         public bool postProcessing;
         public bool msaaAllowed;
         public bool dynamicResolutionAllowed;
+        public float mosaicColorCyclesPerSecond;
         public bool displayColorCalibrated;
         public string displayCalibrationNotes;
         public string inputMode;
