@@ -8,6 +8,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/ColorGrainExperiment.unity
     guid: f109adfd51524c4a89a7be6440e21b33
+  - enabled: 1
+    path: Assets/Scenes/ColorGrainSearch.unity
+    guid: 5d509baf4a6f4b9e93e61237a411de88
   m_configObjects:
     Unity.XR.Oculus.Settings: {fileID: 11400000, guid: bfa1182bd221b4ca89619141f66f1260, type: 2}
     Unity.XR.WindowsMR.Settings: {fileID: 11400000, guid: dc5a169419fa04987b057f65238cf3ba, type: 2}

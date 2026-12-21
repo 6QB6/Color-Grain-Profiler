@@ -4,7 +4,7 @@ This Unity project adapts the color perception experiment by Koenderink, van Doo
 
 ## Running the experiment
 
-1. Open `Assets/Scenes/ColorGrainExperiment.unity` in Unity **2022.3.62f3** and enter Play mode. `ColorGrainExperiment` is the only scene in the build list.
+1. Open `Assets/Scenes/ColorGrainExperiment.unity` in Unity **2022.3.62f3** and enter Play mode. `ColorGrainExperiment` is the first scene in the build list. The gaze task lives in `ColorGrainSearch` (see [Gaze search task](#gaze-search-task)). On the participant ID screen, F2 or the left controller's X button switches between the two.
 2. For VR, check that the OpenXR runtime is active, the headset is tracked, and the controller profile supports thumbsticks and buttons. The project uses **URP 14.0.12**, **Linear Color Space**, **Input System 1.14.0**, **XR Management 4.5.1**, **OpenXR 1.14.3**, and **XR Interaction Toolkit 3.1.2**. The scene uses the Starter Assets `XR Origin (XR Rig)` and its tracking inputs. The scene disables rig locomotion, turning, teleportation, and interaction scripts.
 3. Enter a participant ID of 1–24 characters. Start with a letter or digit, then use letters, digits, underscores, or hyphens. IDs are saved in uppercase. Re-enter the same ID in the same data mode to resume.
 4. After the instructions, face forward and align the panel using the high-contrast screen. Check the distance while holding that position. Confirm when the **thin black outline appears continuous in both eyes**. The panel stays fixed at that position. The researcher can configure viewing distance, input, mosaic settings, and color calibration status and notes in the `Color Grain Experiment` component.
@@ -37,6 +37,10 @@ In the Editor, the same trial flow runs with keyboard controls when headset trac
 | Measurement | Adjust in both directions and go past the NQD before recording five turning points per side. Reference colors and axes are randomized across five sessions. | Alternate between the positive and negative sides. Confirm with a physical button. The default stick speed is 0.10 sRGB units per second, with a dead zone of 0.20. One practice trial records one repetition per side. A participant-specific seed shuffles the main trials, which are split into five groups of 49. |
 
 The reference colors are the 27 points of `{0.2, 0.5, 0.8}³` and the 8 points of `{0.35, 0.65}³`. The axes are `(1,0,0)`, `(0,1,0)`, `(0,0,1)`, `(1,1,1)`, `(1,1,-1)`, `(1,-1,1)`, and `(-1,1,1)`. With unit vector `u`, the comparison color follows `c(t) = c₀ + t·u`. The app limits the scalar `t` to the intersection of the ranges permitted by all three channels. The participant sees direction cues and progress.
+
+### Measuring a subset of axes
+
+`Settings → Axis Ids` on the `Color Grain Experiment` component selects which of the seven axes are measured. Leave it empty for the full study of 245 trials. With one axis, for example `[7]` for `(-1,1,1)`, the plan has 35 trials in a single session of about 40 minutes. Axis and color IDs keep their meaning, and the trial order of the full study is unchanged. The setting is part of the saved plan, so use a new participant ID when you change it. `direction_summary.csv` and `direction_summary.json` report the measured radii. Ellipsoids need all seven axes and are reported as `insufficient_data` otherwise.
 
 Set **Mosaic Color Cycles Per Second** on the `Color Grain Experiment` component before opening a participant ID. Use `0` for fixed tile colors. The app records the color rate per run, so keep it consistent across sessions when collecting under the same conditions.
 
@@ -72,8 +76,104 @@ For each axis, the analysis calculates the signed medians `t_plus` and `t_minus`
 
 ## Verification
 
-- In Unity, choose **Tools → Color Grain → Verify Protocol and Resume** to check the 35 BCC colors, 245 trials, session split, unit adjustment axes, gamut endpoints, resume behavior, and duplicate prevention.
-- The Python `--self-test` checks synthetic spheres with asymmetric medians, an anisotropic ellipsoid with known semiaxes, duplicate checkpoint slots, and gamut censoring.
+- In Unity, choose **Tools → Color Grain → Verify Protocol and Resume** to check the 35 BCC colors, 245 trials, session split, single-axis plans, unit adjustment axes, gamut endpoints, resume behavior, and duplicate prevention.
+- Choose **Tools → Color Grain → Verify Search Protocol** to check the gaze task schedules. See [Gaze search task](#gaze-search-task).
+- The Python `--self-test` checks synthetic spheres with asymmetric medians, an anisotropic ellipsoid with known semiaxes, duplicate checkpoint slots, gamut censoring, and a single-axis plan.
 - On the target headset, check outline continuity in each eye, estimated outline thickness, panel distance and visual angles, controller mappings, rendered color and luminance, and calibration status. The pixel thickness estimate uses per-eye projection and render target dimensions. Verify the effects of the lenses, foveated rendering, display, and compositor on the device.
+
+## Gaze search task
+
+`Assets/Scenes/ColorGrainSearch.unity` is a ten-minute visual search task for estimating the Profiler radii from eye movements. It tests one adjustment axis at a time. The code is in `Assets/ColorGrain/Search/`.
+
+The display is open loop. Nothing on screen reacts to gaze or to buttons while the task runs. The whole stimulus is a function of the saved schedule and the task clock, so every participant with the same schedule sees the same frames.
+
+### Stimulus
+
+| Item | Default |
+| --- | --- |
+| Panel | Fixed planar panel at 1.25 m spanning 40° × 28°, black surroundings, same alignment procedure and tolerances as the Profiler. |
+| Background | Uniform. The mean of the 16 mosaic palette colors, averaged in linear light and encoded back to sRGB. |
+| Discs | 60 filled discs with a 2.2° diameter and a 4 arcmin black outline on a hexagonal grid with a 4.4° pitch (rows of 9, 8, 9, 8, 9, 8, 9) and a per-run position jitter of ±0.3°. Discs are always visible. |
+| Geometry | Disc positions use `d·tan(θ)` per axis from the aligned eye position. Disc shape is corrected for oblique viewing so that each disc subtends its nominal angle to within 1% anywhere on the panel. |
+| Colors | Gamma-encoded sRGB, decoded once on the CPU as on the Profiler panel. Every disc is at `c + m·R(c)·u`, where `c` is the current reference color, `u` the unit vector of the selected axis, `R(c)` the reference radius for that color and `m` a signed multiple. |
+| Non-target discs | Each disc keeps a fixed multiple drawn from ±0.1, so the array is never perfectly uniform. |
+| Color targets | Multiples of 0.3, 0.5, 0.75, 1.0 and 1.5 with both signs. A target fades in over 1 s, holds for 8 s and fades out over 1 s (smoothstep). A new target starts every 1.6 to 2.4 s, so four to seven are on screen. |
+| Size targets | About 12% of targets grow in diameter by 6, 10 or 15% instead of changing color. They measure the perceptual span that does not depend on color. |
+| Reference colors | All 35 by default, one block of 600 / 35 ≈ 17.1 s each. The base color moves to the next one over the last second of a block. The order is a random walk with steps of at most 0.6 sRGB units. |
+| Break | One planned break on the block boundary nearest 300 s. No target is on screen at the break and the task clock stops during it. |
+| Start and resume | The array fades in from the alignment screen over 1 s. The task clock starts, or resumes, when the fade is complete. `frames.csv` records this as `array_visibility`. |
+| Target placement | At least 6° from targets that are still on screen, never on a disc that changed in the last 6 s, and balanced over a 3 × 2 partition of the panel. |
+
+Offsets that would exceed 95% of the gamut limit for a color, or for the neighbor it fades into, are dropped and listed under `exclusions` in the plan.
+
+### Session flow
+
+1. Participant ID and panel alignment. Alignment shows the discs in light gray on a dark panel.
+2. Gaze validation: nine dots (±16° × ±10°), 1.5 s each, with fades. With a real-time gaze source the mean error is shown and the researcher decides whether to continue or repeat.
+3. Head synchronization: the participant nods and shakes the head for 5 s, which gives a signal for aligning the Neon IMU with the headset pose afterwards.
+4. Practice: 60 s with easy targets (multiples of 1.5 and 2.5).
+5. Main task: 600 s with the planned break.
+6. Validation and head synchronization again.
+
+The pause button (left Y, or R/Esc in debug mode) and loss of headset tracking stop the task clock. The task resumes from the same moment after realignment. Each stop is logged.
+
+### Settings
+
+Set these on the `Color Grain Search` component before opening a participant ID.
+
+- `Search → Axis Id`: axis 1–7 in the order listed above. The default is 7, `(-1,1,1)`.
+- `Search → Color Ids`: optional subset of reference colors. Blocks stretch to fill the task.
+- `Search → Neon Host`: IP address of the Neon Companion phone. See below.
+- Reference radii: put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Reference Radius` (0.06).
+
+```json
+{ "axisId": 7, "source": "pilot medians", "radii": [0.061, 0.058, 0.064] }
+```
+
+`radii` must hold 35 values in color ID order (the example is shortened), and `axisId` must match the `Axis Id` setting.
+
+Each run of a participant gets the next run index, and the schedule seed is derived from the participant ID and that index. A retest therefore uses a different schedule.
+
+### Eye tracking with Neon
+
+The Neon Companion recording at 200 Hz is the primary gaze record. The app does not need real-time gaze.
+
+- **Recording control, events and clock offset** need no extra package. Set `Neon Host`. The app then starts a Companion recording when the participant is opened, stops it at the end, sends events named `cgs.*` (phase start and end, each color block, break, resume, validation points, head synchronization), and estimates the clock offset every 15 s with the Companion time echo service. Each estimate uses the five shortest of 20 round trips. If the phone cannot be reached the task still runs. Start the recording on the phone by hand in that case.
+- **Real-time gaze logging** is optional and uses the Neon XR Core package. Add `https://github.com/pupil-labs/neon-xr.git?path=/com.pupil-labs.neon-xr.core` in the Package Manager, place its `NeonXR` prefab in the scene, add a `Neon Gaze Source` component, and add `COLOR_GRAIN_NEON_XR` to **Player Settings → Scripting Define Symbols**. Samples arrive once per Unity frame and are written unfiltered to `gaze_rt.csv`. They are also used for the on-screen validation error.
+- For Android builds set **Player Settings → Internet Access** to **Require**. The headset and the phone must be on the same network.
+
+### Data
+
+Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/` next to the Profiler data.
+
+| File | Contents |
+| --- | --- |
+| `plan.json` | All settings, the axis, the 60 disc positions in degrees with their background multiples, the background color, the reference radii and their source, both phases with their color blocks and every target (onset, disc, kind, signed multiple or size increment), exclusions, and seeds. |
+| `run.json` | Headset, refresh rate, resolution, rendering settings, gaze source, Companion address, calibration notes. |
+| `frames.csv` | One row per frame from the first alignment on: clock, stage, task time, color block, transition weight, base color, radius, number of targets on screen, array visibility, head pose, eye-to-panel distance. |
+| `targets_state.csv` | One row per frame and target on screen with the envelope weight. |
+| `gaze_rt.csv` | Real-time gaze samples as received, with the intersection on the panel in degrees. |
+| `sync.jsonl` | Clock offset estimates (local minus Companion) with the shortest round trip. |
+| `events.jsonl` | Alignments with the panel pose, markers, interruptions, and Companion replies. |
+| `validation_pre.json`, `validation_post.json` | Onset and offset of each validation dot and, with real-time gaze, the mean angular error. |
+| `summary.json` | Frame counts, frames longer than 12 ms during the task, gaze and clock sample counts. |
+
+`unix_ms` columns use one clock: UTC at start-up plus a monotonic stopwatch. Lines are flushed every 5 s and synced to disk at breaks, interruptions and the end.
+
+### Verification
+
+- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes and checks disc spacing, block timing, target separation and reuse, sign and region balance, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal `c + m·R·u`, that the same seed reproduces a schedule, and that out-of-gamut offsets are excluded.
+- The same checks run on the actual plan every time a participant is opened.
+
+Check on the headset, because none of this can be verified in the Editor:
+
+- [ ] No flicker or jump at target onset and offset, at base color transitions, at the break, or when the task starts.
+- [ ] Both eyes show the same colors and the disc outlines are continuous.
+- [ ] Discs near the panel edge match the color of central discs (lens periphery).
+- [ ] `run.json` reports the intended refresh rate. The app records the rate and does not request one. Set 120 Hz in the headset or with `adb shell setprop debug.oculus.refreshRate 120`.
+- [ ] `summary.json` reports few long frames. Per-frame logging allocates memory and has not been profiled on the device.
+- [ ] Fixed foveated rendering is off in the OpenXR Meta Quest feature settings.
+- [ ] `sync.jsonl` shows round trips of a few milliseconds and a stable offset.
+- [ ] Measure the display latency with a photodiode once. The logs hold the time a frame was computed and not the time it was shown.
 
 The interface uses Noto Sans KR. The license is in `Assets/ColorGrain/NotoSansKR-OFL.txt`. [Noto Sans KR OFL](https://github.com/google/fonts/blob/main/ofl/notosanskr/OFL.txt)

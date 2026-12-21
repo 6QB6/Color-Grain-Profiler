@@ -238,6 +238,12 @@ namespace ColorGrain
 
         private void ParticipantScreen(bool tracked, float input, bool enter, bool pressedConfirm, bool align)
         {
+            bool searchAvailable = Search.SceneSwitch.Available(Search.SceneSwitch.SearchScene);
+            if (searchAvailable && Search.SceneSwitch.Requested(keyboard))
+            {
+                Search.SceneSwitch.Load(Search.SceneSwitch.SearchScene);
+                return;
+            }
             if (align)
                 panel.Recenter(eyeCamera.transform, Distance);
 
@@ -276,7 +282,8 @@ namespace ColorGrain
 
             string mode = headset ? "VR 본 실험" : CanUseDebug ? "키보드 디버그" : "헤드셋 연결 대기";
             Present($"참가자 ID  |  {mode}\n{(participantId.Length == 0 ? "_" : participantId)}\n"
-                + $"<  {choice}  >\n스틱 좌우  선택   {settings.confirmLabel}  추가 또는 시작\n키보드 입력 후 Enter로 시작",
+                + $"<  {choice}  >\n스틱 좌우  선택   {settings.confirmLabel}  추가 또는 시작\n키보드 입력 후 Enter로 시작"
+                + (searchAvailable ? $"\n{Search.SceneSwitch.Hint}  시선 과제로 전환" : ""),
                 status: CurrentFeedback());
         }
 
