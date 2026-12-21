@@ -228,7 +228,7 @@ namespace ColorGrain
                         BeginAlignment();
                     }
                     else
-                        Present($"세션 {finishedSession} / 5 저장 완료\n지금 종료하면 다음 세션부터 재개됩니다.\n{ConfirmHint}  다음 세션 시작");
+                        Present($"세션 {finishedSession} / {StudyProtocol.SessionCount(storage.Plan.trials.Length)} 저장 완료\n지금 종료하면 다음 세션부터 재개됩니다.\n{ConfirmHint}  다음 세션 시작");
                     break;
                 case Stage.Complete:
                     Present("모든 세션이 저장되었습니다.\n참여해 주셔서 감사합니다.");
@@ -439,7 +439,9 @@ namespace ColorGrain
         {
             string direction = trial.Side > 0 ? "오른쪽  >" : "<  왼쪽";
             int number = (trial.trial.trialId - 1) % StudyProtocol.TrialsPerSession + 1;
-            string counter = Practice ? "연습" : $"{trial.trial.sessionId}/5 세션   {number}/49";
+            int total = storage.Plan.trials.Length;
+            string counter = Practice ? "연습" : $"{trial.trial.sessionId}/{StudyProtocol.SessionCount(total)} 세션   "
+                + $"{number}/{StudyProtocol.TrialsInSession(total, trial.trial.sessionId)}";
             string instructions = trial.IsPreflight ? "판단 기준을 넘어가 본 뒤 확인"
                 : $"판단 지점 확인  {trial.Repetition}/{trial.repeatsPerSide}";
             string status = CurrentFeedback();

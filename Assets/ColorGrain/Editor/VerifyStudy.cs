@@ -33,6 +33,21 @@ namespace ColorGrain.Editor
                     "Scalar gamut endpoints stay in gamut");
             }
 
+            var single = new StudySettings { axisIds = new[] { 7 } };
+            single.Validate();
+            StudyPlan singlePlan = StudyProtocol.MakePlan("VERIFY", "debug", single);
+            Check(singlePlan.trials.Length == 35 && singlePlan.trials.All(trial => trial.axisId == 7)
+                && singlePlan.trials.Select(trial => trial.colorId).Distinct().Count() == 35
+                && singlePlan.trials.All(trial => trial.sessionId == 1)
+                && StudyProtocol.SessionCount(35) == 1 && StudyProtocol.TrialsInSession(35, 1) == 35
+                && StudyProtocol.SessionCount(245) == 5 && StudyProtocol.TrialsInSession(245, 5) == 49,
+                "An axis subset yields one session of 35 trials");
+            var all = new StudySettings { axisIds = new[] { 3, 1, 2, 7, 6, 5, 4 } };
+            Check(StudyProtocol.MakePlan("VERIFY", "debug", all).trials
+                .Select(trial => (trial.colorId, trial.axisId))
+                .SequenceEqual(plan.trials.Select(trial => (trial.colorId, trial.axisId))),
+                "Listing all seven axes reproduces the default order");
+
             string root = Path.Combine(Path.GetTempPath(), "color-grain-verification-" + Guid.NewGuid().ToString("N"));
             try
             {

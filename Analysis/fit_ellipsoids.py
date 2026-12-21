@@ -60,8 +60,13 @@ def write_json(path, result):
 def validate_plan(plan):
     require(plan["schemaVersion"] == 1 and plan["repeatsPerSide"] == REPEATS
             and plan["trialsPerSession"] == 49, "Unsupported protocol.")
-    require(len(plan["trials"]) == 245, "Plan must contain exactly 245 trials.")
-    expected = set(itertools.product(range(1, 36), range(1, 8)))
+    # A plan covers all 35 colors along either all seven axes or a declared subset of them.
+    axis_ids = (plan.get("settings") or {}).get("axisIds") or list(range(1, len(AXES) + 1))
+    require(len(set(axis_ids)) == len(axis_ids) and all(a in range(1, len(AXES) + 1) for a in axis_ids),
+            "Invalid axis subset.")
+    require(len(plan["trials"]) == len(COLORS) * len(axis_ids),
+            "Plan must contain every color once along each selected axis.")
+    expected = set(itertools.product(range(1, len(COLORS) + 1), axis_ids))
     for index, trial in enumerate(plan["trials"]):
         color_id, axis_id = trial["colorId"], trial["axisId"]
         require((color_id, axis_id) in expected, "Repeated or unknown color/axis pair.")
@@ -279,6 +284,27 @@ def self_test():
 
     # Deliberately asymmetric signed medians yield an exact known radius.
     radius = .072
+
+    def write_synthetic_checkpoints(folder, trial):
+        reference, unit = vector(trial["referenceSrgb"]), vector(trial["unitAxis"])
+        np.testing.assert_allclose(np.linalg.norm(reference + .1 * unit - reference), .1, atol=1e-12)
+        events = []
+        for stage in range(12):
+            side = 1 if stage % 2 == 0 else -1
+            repeat = 0 if stage < 2 else (stage - 2) // 2 + 1
+            t = side * (radius + (repeat - 3) * .002) + .009
+            events.append({
+                **{key: value for key, value in trial.items() if key not in ("tMin", "tMax")},
+                "participantId": "SYNTHETIC", "dataMode": "debug", "stageIndex": stage, "side": side,
+                "repetition": repeat, "t": t, "valid": stage >= 2, "gamutBoundaryReached": False,
+                "atGamutBoundary": False, "eventType": "turning_point" if stage >= 2 else "preflight_confirmed",
+                "comparisonSrgb": json_vector(reference + t * unit),
+            })
+        base = dict(trial=trial, participantId="SYNTHETIC", dataMode="debug", repeatsPerSide=5)
+        prefix = folder / "trials" / f"trial-{trial['trialId']:03d}"
+        write_json(prefix.with_suffix(".1.json"), dict(base, revision=11, stageIndex=11, events=events[:-1]))
+        write_json(prefix.with_suffix(".0.json"), dict(base, revision=12, stageIndex=12, events=events))
+
     pairs = list(itertools.product(range(1, 36), range(1, 8)))
     pairs = [pairs[index] for index in np.random.default_rng(840).permutation(len(pairs))]
     trials = [synthetic_trial(index, *pair) for index, pair in enumerate(pairs)]
@@ -289,24 +315,7 @@ def self_test():
         write_json(folder / "plan.json", plan)
         (folder / "trials").mkdir()
         for trial in trials:
-            reference, unit = vector(trial["referenceSrgb"]), vector(trial["unitAxis"])
-            np.testing.assert_allclose(np.linalg.norm(reference + .1 * unit - reference), .1, atol=1e-12)
-            events = []
-            for stage in range(12):
-                side = 1 if stage % 2 == 0 else -1
-                repeat = 0 if stage < 2 else (stage - 2) // 2 + 1
-                t = side * (radius + (repeat - 3) * .002) + .009
-                events.append({
-                    **{key: value for key, value in trial.items() if key not in ("tMin", "tMax")},
-                    "participantId": "SYNTHETIC", "dataMode": "debug", "stageIndex": stage, "side": side,
-                    "repetition": repeat, "t": t, "valid": stage >= 2, "gamutBoundaryReached": False,
-                    "atGamutBoundary": False, "eventType": "turning_point" if stage >= 2 else "preflight_confirmed",
-                    "comparisonSrgb": json_vector(reference + t * unit),
-                })
-            base = dict(trial=trial, participantId="SYNTHETIC", dataMode="debug", repeatsPerSide=5)
-            prefix = folder / "trials" / f"trial-{trial['trialId']:03d}"
-            write_json(prefix.with_suffix(".1.json"), dict(base, revision=11, stageIndex=11, events=events[:-1]))
-            write_json(prefix.with_suffix(".0.json"), dict(base, revision=12, stageIndex=12, events=events))
+            write_synthetic_checkpoints(folder, trial)
 
         counts = analyze(folder, allow_debug=True)
         require(counts == dict(valid_turning_points=2450, valid_direction_radii=245, valid_ellipsoids=35),
@@ -338,6 +347,35 @@ def self_test():
         require(failed["status"] == "insufficient_data" and failed["sigma_srgb_squared"] is None,
                 "An incomplete color produced a ground truth matrix.")
 
+    # A single-axis plan yields 35 radii and no ellipsoids.
+    with tempfile.TemporaryDirectory(prefix="color-grain-single-axis-") as tmp:
+        folder = Path(tmp)
+        order = np.random.default_rng(841).permutation(len(COLORS))
+        trials = [synthetic_trial(index, int(color) + 1, 7) for index, color in enumerate(order)]
+        plan = dict(schemaVersion=1, participantId="SYNTHETIC", dataMode="debug", trialsPerSession=49,
+                    repeatsPerSide=5, settings=dict(axisIds=[7]), trials=trials)
+        write_json(folder / "plan.json", plan)
+        (folder / "trials").mkdir()
+        for trial in trials:
+            write_synthetic_checkpoints(folder, trial)
+        counts = analyze(folder, allow_debug=True)
+        require(counts == dict(valid_turning_points=350, valid_direction_radii=35, valid_ellipsoids=0),
+                f"Single-axis counts mismatch: {counts}")
+        for direction in read_json(folder / "direction_summary.json")["directions"]:
+            require(direction["axis_id"] == 7, "Unexpected axis in a single-axis plan.")
+            np.testing.assert_allclose(direction["r"], radius, atol=1e-12)
+        require(all(item["status"] == "insufficient_data" and item["input_axis_count"] == 1
+                    for item in read_json(folder / "ellipsoids.json")["ellipsoids"]),
+                "A single axis must not produce an ellipsoid.")
+        plan["settings"] = dict(axisIds=[])
+        write_json(folder / "plan.json", plan)
+        try:
+            analyze(folder, allow_debug=True)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("A partial plan without a declared axis subset was accepted.")
+
     # An anisotropic known ellipsoid with inactive diagonal constraints.
     semiaxes = np.array([.12, .065, .031])
     diagonals = np.asarray(AXES[3:], dtype=float) / math.sqrt(3)
@@ -345,7 +383,8 @@ def self_test():
     sigma, _, _ = centered_mvee(offsets)
     np.testing.assert_allclose(sigma, np.diag(semiaxes ** 2), atol=3e-8)
     print("PASS: 35 unique colors, 245 trials, unit axes, dual-slot deduplication, "
-          "2450 valid points, 245 radii, 35 spheres, censoring, anisotropic enclosing fit")
+          "2450 valid points, 245 radii, 35 spheres, censoring, single-axis subset, "
+          "anisotropic enclosing fit")
 
 
 def main():

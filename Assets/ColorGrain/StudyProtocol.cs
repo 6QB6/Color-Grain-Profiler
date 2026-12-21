@@ -19,6 +19,8 @@ namespace ColorGrain
         public string confirmLabel = "A";
         public string gamutLabel = "B";
         public string alignPauseLabel = "Y";
+        [Tooltip("Axis IDs 1-7 to measure. Leave empty for all seven axes (245 trials).")]
+        public int[] axisIds = new int[0];
         [Min(0f)] public float mosaicCyclesPerSecond = 0.045f;
         public Vector2Int mosaicGrid = new Vector2Int(30, 18);
         public int mosaicSeedSalt = 41167;
@@ -53,6 +55,32 @@ namespace ColorGrain
             foreach (Vector3 color in paletteSrgb)
                 if (!StudyProtocol.InGamut(color))
                     throw new ArgumentException("Palette components must be in gamma-encoded sRGB [0,1].");
+
+            if (axisIds == null)
+                return;
+            for (int i = 0; i < axisIds.Length; i++)
+            {
+                if (axisIds[i] < 1 || axisIds[i] > StudyProtocol.Axes.Length)
+                    throw new ArgumentException("Axis IDs must be between 1 and 7.");
+                for (int j = 0; j < i; j++)
+                    if (axisIds[j] == axisIds[i])
+                        throw new ArgumentException("Axis IDs must not repeat.");
+            }
+        }
+
+        // The selected axis IDs in ascending order. An empty selection means all seven axes.
+        public int[] SelectedAxisIds()
+        {
+            if (axisIds == null || axisIds.Length == 0)
+            {
+                var all = new int[StudyProtocol.Axes.Length];
+                for (int i = 0; i < all.Length; i++)
+                    all[i] = i + 1;
+                return all;
+            }
+            var selected = (int[])axisIds.Clone();
+            Array.Sort(selected);
+            return selected;
         }
     }
 
@@ -242,10 +270,11 @@ namespace ColorGrain
             int seed = StableSeed(participant);
             var random = new StableRandom(seed);
             List<Vector3> colors = ReferenceColors();
-            var trials = new List<TrialSpec>(colors.Count * Axes.Length);
+            int[] axisIds = settings.SelectedAxisIds();
+            var trials = new List<TrialSpec>(colors.Count * axisIds.Length);
             for (int colorId = 0; colorId < colors.Count; colorId++)
-                for (int axisId = 0; axisId < Axes.Length; axisId++)
-                    trials.Add(MakeTrial(colors[colorId], colorId + 1, axisId + 1));
+                foreach (int axisId in axisIds)
+                    trials.Add(MakeTrial(colors[colorId], colorId + 1, axisId));
 
             for (int i = trials.Count - 1; i > 0; i--)
             {
@@ -306,6 +335,18 @@ namespace ColorGrain
             return metres * (Mathf.Tan((innerAngle + OutlineArcminutes / 60f) * Mathf.Deg2Rad)
                 - Mathf.Tan(innerAngle * Mathf.Deg2Rad));
         }
+
+        // IEC 61966-2-1 decoding from gamma-encoded sRGB to linear light.
+        public static float DecodeSrgb(float channel) => channel <= .04045f
+            ? channel / 12.92f : Mathf.Pow((channel + .055f) / 1.055f, 2.4f);
+
+        public static float EncodeSrgb(float linear) => linear <= .0031308f
+            ? linear * 12.92f : 1.055f * Mathf.Pow(linear, 1f / 2.4f) - .055f;
+
+        public static int SessionCount(int trialCount) => (trialCount + TrialsPerSession - 1) / TrialsPerSession;
+
+        public static int TrialsInSession(int trialCount, int sessionId) =>
+            Mathf.Min(TrialsPerSession, trialCount - (sessionId - 1) * TrialsPerSession);
 
         public static string UtcNow() => DateTime.UtcNow.ToString("O");
 
