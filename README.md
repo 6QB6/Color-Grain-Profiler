@@ -22,7 +22,9 @@ This Unity project adapts the color perception experiment by Koenderink, van Doo
 
 Follow the on-screen cues. First, go past the point where the colors feel clearly different once on each side and confirm each pass. Then record the point on the indicated side. After recording, continue toward the other side from the current comparison color. The app logs contact with the gamut limit. To confirm a measurement at the limit, move inward first. If you cannot find a point within the gamut, report it at the limit. The app marks that repetition as missing and advances to the opposite side. Realign after pausing, losing headset tracking, or putting the app in the background. When changing controller bindings, update the corresponding button labels in the Inspector.
 
-In the Editor, the same trial flow runs with keyboard controls when headset tracking is unavailable and saves to `debug`. Enable `Force Editor Debug` to use the keyboard while a headset is connected. Development builds also support keyboard operation without a headset. The main study in a regular build requires active headset tracking and an XR display.
+The Linux Editor and Linux standalone players always use keyboard debug mode and save to `debug`, including release builds. XR startup is skipped automatically. Windows retains the configured VR behavior.
+
+In the Editor, the same trial flow runs with keyboard controls when headset tracking is unavailable and saves to `debug`. Enable `Force Editor Debug` to use the keyboard while a headset is connected. Development builds also support keyboard operation without a headset. On VR platforms, the main study in a regular build requires active headset tracking and an XR display.
 
 ## Paper conditions and VR implementation
 

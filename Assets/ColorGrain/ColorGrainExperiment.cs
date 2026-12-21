@@ -55,7 +55,20 @@ namespace ColorGrain
         private int finishedSession;
 
         private bool Practice => trial != null && trial.dataMode == "practice";
-        private bool CanUseDebug => Application.isEditor || Debug.isDebugBuild;
+        // In Play mode the host OS matters, even when the selected build target differs.
+        private static bool LinuxDesktop => Application.platform == RuntimePlatform.LinuxEditor
+            || Application.platform == RuntimePlatform.LinuxPlayer;
+        private bool CanUseDebug => LinuxDesktop || Application.isEditor || Debug.isDebugBuild;
+
+#if UNITY_EDITOR_LINUX
+        // XR Management checks Instance at AfterAssembliesLoaded. Leave the shared
+        // Standalone settings asset intact for Windows and for cross-builds.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void SkipLinuxEditorXR()
+        {
+            UnityEngine.XR.Management.XRGeneralSettings.Instance = null;
+        }
+#endif
         private float Distance => settings.viewingDistanceMetres;
         private string RootDirectory => Path.Combine(Application.persistentDataPath, "ColorGrainExperiment");
         private string ConfirmHint => production ? settings.confirmLabel : "Enter";
@@ -142,7 +155,7 @@ namespace ColorGrain
 
         private void Tick()
         {
-            bool tracked = HeadTracked();
+            bool tracked = !LinuxDesktop && HeadTracked();
             if ((!tracked && storage == null) || (storage != null && !production))
                 FitDesktopView();
             if (!panelPositioned || (stage == Stage.Participant && tracked && !wasHeadTracked))
@@ -164,10 +177,10 @@ namespace ColorGrain
             bool debugKeys = storage == null || !production;
             bool enter = debugKeys && keyboard != null
                 && (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame);
-            bool pressedConfirm = confirm.WasPressedThisFrame();
-            bool pressedAlignPause = alignPause.WasPressedThisFrame()
+            bool pressedConfirm = !LinuxDesktop && confirm.WasPressedThisFrame();
+            bool pressedAlignPause = (!LinuxDesktop && alignPause.WasPressedThisFrame())
                 || (debugKeys && keyboard != null && (keyboard.escapeKey.wasPressedThisFrame || keyboard.rKey.wasPressedThisFrame));
-            float input = ReadStick();
+            float input = LinuxDesktop ? 0f : ReadStick();
 
             switch (stage)
             {
@@ -198,7 +211,7 @@ namespace ColorGrain
                         Present(PauseMessage);
                         return;
                     }
-                    bool cannotFind = gamut.WasPressedThisFrame()
+                    bool cannotFind = (!LinuxDesktop && gamut.WasPressedThisFrame())
                         || (debugKeys && keyboard != null && keyboard.gKey.wasPressedThisFrame);
                     RunTrial(input, pressedConfirm || enter, cannotFind);
                     break;
