@@ -19,16 +19,22 @@ namespace ColorGrain.Search
         public float positionJitterDegrees = .3f;
 
         [Header("Color")]
-        [Tooltip("Axis ID 1-7 in StudyProtocol.Axes order. All color targets lie on this one axis.")]
-        public int axisId = 7;
-        [Tooltip("Reference color IDs 1-35. Leave empty for all 35.")]
+        [Tooltip("Space of the adjustment axis. Use the protocol of the Profiler run that supplies the reference radii.")]
+        public AxisSpace axisSpace = AxisSpace.Oklch;
+        [Tooltip("Axis ID in that space. OKLCH: 1 Hue, 2 Chroma, 3 Lightness, 4 H+C, 5 H+L, 6 C+L. "
+            + "RGB: 1-7 in StudyProtocol.Axes order. All color targets lie on this one axis.")]
+        public int axisId = 1;
+        [Tooltip("Reference color IDs 1-35. Leave empty for every color the axis supports: "
+            + "the 30 chromatic colors on OKLCH axes other than Lightness, otherwise all 35.")]
         public int[] colorIds = new int[0];
         [Tooltip("Target offsets as multiples of the reference radius for the current color.")]
         public float[] colorMultiples = { .3f, .5f, .75f, 1f, 1.5f, 2f };
         [Tooltip("Non-target discs keep a fixed offset drawn from +/- this multiple.")]
         public float backgroundMultipleRange = .1f;
-        [Tooltip("Radius used for every color when reference_radii.json is absent.")]
+        [Tooltip("RGB radius in sRGB units for every color when reference_radii.json is absent.")]
         public float defaultReferenceRadius = .06f;
+        [Tooltip("OKLCH radius in local Oklab distance for every color when reference_radii.json is absent.")]
+        public float defaultOklchReferenceRadius = .025f;
         [Range(.1f, 1f)] public float gamutFraction = .95f;
 
         [Header("Size control targets")]
@@ -74,6 +80,8 @@ namespace ColorGrain.Search
         public float longFrameMilliseconds = 12f;
 
         public float TargetLifeSeconds => fadeInSeconds + holdSeconds + fadeOutSeconds;
+        public float DefaultRadius => axisSpace == AxisSpace.Oklch ? defaultOklchReferenceRadius : defaultReferenceRadius;
+        public int AxisCount => axisSpace == AxisSpace.Oklch ? OklchProtocol.AxisCount : StudyProtocol.Axes.Length;
         public float MaxDiscDiameterDegrees
         {
             get
@@ -90,9 +98,11 @@ namespace ColorGrain.Search
             bool ok = panelWidthDegrees > 0f && panelWidthDegrees <= 90f && panelHeightDegrees > 0f
                 && panelHeightDegrees <= 70f && discDiameterDegrees > 0f && outlineArcminutes >= 0f
                 && gridPitchDegrees > discDiameterDegrees && rowCounts != null && rowCounts.Length > 0
-                && positionJitterDegrees >= 0f && axisId >= 1 && axisId <= StudyProtocol.Axes.Length
+                && positionJitterDegrees >= 0f && (axisSpace == AxisSpace.Rgb || axisSpace == AxisSpace.Oklch)
+                && axisId >= 1 && axisId <= AxisCount
                 && colorMultiples != null && colorMultiples.Length > 0 && backgroundMultipleRange >= 0f
-                && defaultReferenceRadius > 0f && gamutFraction > 0f && gamutFraction <= 1f
+                && defaultReferenceRadius > 0f && defaultOklchReferenceRadius > 0f
+                && gamutFraction > 0f && gamutFraction <= 1f
                 && sizeTargetFraction >= 0f && sizeTargetFraction < 1f && sizeIncrements != null
                 && (sizeTargetFraction == 0f || sizeIncrements.Length > 0)
                 && fadeInSeconds > 0f && holdSeconds >= 0f && fadeOutSeconds > 0f
@@ -120,14 +130,20 @@ namespace ColorGrain.Search
                 if (increment <= 0f)
                     throw new ArgumentException("Size increments must be positive.");
             if (colorIds != null)
+            {
+                List<Vector3> colors = StudyProtocol.ReferenceColors();
                 for (int i = 0; i < colorIds.Length; i++)
                 {
-                    if (colorIds[i] < 1 || colorIds[i] > 35)
+                    if (colorIds[i] < 1 || colorIds[i] > colors.Count)
                         throw new ArgumentException("Color IDs must be between 1 and 35.");
+                    if (!SearchProtocol.SupportsColor(this, colors[colorIds[i] - 1]))
+                        throw new ArgumentException("Gray reference colors have no hue or chroma direction. "
+                            + "Remove them from Color IDs or use the Lightness axis.");
                     for (int j = 0; j < i; j++)
                         if (colorIds[j] == colorIds[i])
                             throw new ArgumentException("Color IDs must not repeat.");
                 }
+            }
         }
     }
 
@@ -148,6 +164,11 @@ namespace ColorGrain.Search
         public int blockId;
         public int colorId;
         public Vector3 referenceSrgb;
+        // OKLCH axes only, as in the Profiler plan: (L, C, H in radians) and the change per unit of t.
+        public Vector3 referenceOklch;
+        public Vector3 oklchStep;
+        // Reference radius and gamut interval in units of t: sRGB distance for RGB axes and
+        // local Oklab distance for OKLCH axes.
         public float radius;
         public float tMin;
         public float tMax;
@@ -210,9 +231,14 @@ namespace ColorGrain.Search
         public float viewingDistanceMetres;
         public string positionMapping = "panel metres = distance * tan(degrees), per axis, from the aligned eye position";
         public string colorSpace = "gamma-encoded sRGB [0,1]";
+        public AxisSpace axisSpace;
         public int axisId;
+        public string axisName;
+        // RGB axes: direction in sRGB. OKLCH axes: direction in local (hue tangent, chroma, lightness).
         public Vector3 axis;
         public Vector3 unitAxis;
+        public string offsetModel;
+        public string radiusUnits;
         public string paletteId;
         public Vector3 backgroundSrgb;
         public string radiiSource;
@@ -226,7 +252,7 @@ namespace ColorGrain.Search
 
     public static class SearchProtocol
     {
-        public const int SchemaVersion = 1;
+        public const int SchemaVersion = 2;
         public const string ColorTarget = "color";
         public const string SizeTarget = "size";
         public const int RegionColumns = 3;
@@ -266,18 +292,47 @@ namespace ColorGrain.Search
         {
             var radii = new float[StudyProtocol.ReferenceColors().Count];
             for (int i = 0; i < radii.Length; i++)
-                radii[i] = settings.defaultReferenceRadius;
+                radii[i] = settings.DefaultRadius;
             return radii;
         }
+
+        // Hue and chroma have no direction at a gray reference, as in the Profiler's OKLCH plan.
+        public static bool SupportsColor(SearchSettings settings, Vector3 referenceSrgb) =>
+            settings.axisSpace != AxisSpace.Oklch || settings.axisId == OklchProtocol.LightnessAxis
+            || !OklchProtocol.IsNeutral(referenceSrgb);
 
         public static int[] SelectedColorIds(SearchSettings settings)
         {
             if (settings.colorIds != null && settings.colorIds.Length > 0)
                 return (int[])settings.colorIds.Clone();
-            var all = new int[StudyProtocol.ReferenceColors().Count];
-            for (int i = 0; i < all.Length; i++)
-                all[i] = i + 1;
-            return all;
+            List<Vector3> colors = StudyProtocol.ReferenceColors();
+            var supported = new List<int>(colors.Count);
+            for (int i = 0; i < colors.Count; i++)
+                if (SupportsColor(settings, colors[i]))
+                    supported.Add(i + 1);
+            return supported.ToArray();
+        }
+
+        public static string AxisLabel(SearchPlan plan) => plan.axisSpace == AxisSpace.Oklch
+            ? $"OKLCH {plan.axisName} (axis {plan.axisId})" : $"RGB axis {plan.axisId}";
+
+        public static string AxisLabel(SearchSettings settings)
+        {
+            if (settings.axisSpace != AxisSpace.Oklch)
+                return $"RGB axis {settings.axisId}";
+            // Color 2 is chromatic, so it has a trial on every OKLCH axis.
+            TrialSpec spec = StudyProtocol.MakeTrial(StudyProtocol.ReferenceColors()[1], 2, settings.axisId, AxisSpace.Oklch);
+            return $"OKLCH {spec.axisName} (axis {settings.axisId})";
+        }
+
+        // The color of a disc at a signed multiple of the block's reference radius. This is the
+        // Profiler's comparison color at t = multiple * radius for the same reference and axis.
+        public static Vector3 DiscSrgb(SearchPlan plan, ColorBlock block, float multiple)
+        {
+            float t = multiple * block.radius;
+            return plan.axisSpace == AxisSpace.Oklch
+                ? OklchProtocol.ToSrgb(block.referenceOklch + t * block.oklchStep)
+                : block.referenceSrgb + t * plan.unitAxis;
         }
 
         public static SearchPlan MakePlan(string participant, string mode, string runId, int runIndex,
@@ -285,21 +340,31 @@ namespace ColorGrain.Search
         {
             settings.Validate();
             List<Vector3> colors = StudyProtocol.ReferenceColors();
+            int[] colorIds = SelectedColorIds(settings);
             if (radii == null || radii.Length != colors.Count)
                 throw new ArgumentException("Reference radii must list one value per reference color.");
-            foreach (float radius in radii)
-                if (!(radius > 0f))
+            foreach (int colorId in colorIds)
+                if (!(radii[colorId - 1] > 0f))
                     throw new ArgumentException("Reference radii must be positive.");
 
             int seed = StableSeed(participant + "/search/" + runIndex);
             var random = new SearchRandom(seed);
-            Vector3 axis = StudyProtocol.Axes[settings.axisId - 1];
+            bool oklch = settings.axisSpace == AxisSpace.Oklch;
+            // The axis is the same for every color. Its description comes from the Profiler's trial.
+            TrialSpec axisSpec = StudyProtocol.MakeTrial(colors[colorIds[0] - 1], colorIds[0], settings.axisId,
+                settings.axisSpace);
             var plan = new SearchPlan
             {
                 participantId = participant, dataMode = mode, runId = runId, runIndex = runIndex,
                 createdUtc = StudyProtocol.UtcNow(), applicationVersion = Application.version,
-                viewingDistanceMetres = study.viewingDistanceMetres, axisId = settings.axisId, axis = axis,
-                unitAxis = axis.normalized, paletteId = study.paletteId,
+                viewingDistanceMetres = study.viewingDistanceMetres, axisSpace = settings.axisSpace,
+                axisId = settings.axisId, axisName = oklch ? axisSpec.axisName : "", axis = axisSpec.axis,
+                unitAxis = axisSpec.unitAxis,
+                offsetModel = oklch
+                    ? "sRGB of referenceOklch + m * R(c) * oklchStep, the Profiler's OKLCH trajectory"
+                    : "c + m * R(c) * u in gamma-encoded sRGB",
+                radiusUnits = oklch ? "local Oklab distance at the reference" : "gamma-encoded sRGB distance",
+                paletteId = study.paletteId,
                 backgroundSrgb = MeanPaletteSrgb(study.paletteSrgb), radiiSource = radiiSource,
                 referenceRadii = (float[])radii.Clone(), settings = settings
             };
@@ -311,9 +376,20 @@ namespace ColorGrain.Search
                         (column - 1) * settings.validationHalfWidthDegrees,
                         (1 - row) * settings.validationHalfHeightDegrees);
 
-            int[] colorIds = SelectedColorIds(settings);
             int practiceCount = Mathf.Min(settings.practiceColorCount, colorIds.Length);
-            var practiceIds = new List<int>(colorIds);
+            // Practice should be easy, so prefer colors that can show every practice multiple on both sides.
+            var practiceIds = new List<int>();
+            foreach (int colorId in colorIds)
+            {
+                TrialSpec spec = StudyProtocol.MakeTrial(colors[colorId - 1], colorId, settings.axisId, settings.axisSpace);
+                bool fits = true;
+                foreach (float multiple in settings.practiceMultiples)
+                    fits &= multiple * radii[colorId - 1] <= settings.gamutFraction * Mathf.Min(spec.tMax, -spec.tMin);
+                if (fits)
+                    practiceIds.Add(colorId);
+            }
+            if (practiceIds.Count < practiceCount)
+                practiceIds = new List<int>(colorIds);
             random.Shuffle(practiceIds);
             practiceIds.RemoveRange(practiceCount, practiceIds.Count - practiceCount);
             plan.practice = MakePhase("practice", seed, settings.practiceSeconds, 0f, practiceIds.ToArray(),
@@ -382,10 +458,11 @@ namespace ColorGrain.Search
             {
                 bool last = i == order.Length - 1 || i == pauseAfterBlock;
                 float end = i == order.Length - 1 ? duration : (i + 1) * blockSeconds;
-                TrialSpec spec = StudyProtocol.MakeTrial(colors[order[i] - 1], order[i], plan.axisId);
+                TrialSpec spec = StudyProtocol.MakeTrial(colors[order[i] - 1], order[i], plan.axisId, plan.axisSpace);
                 phase.blocks[i] = new ColorBlock
                 {
                     blockId = i, colorId = order[i], referenceSrgb = spec.referenceSrgb,
+                    referenceOklch = spec.referenceOklch, oklchStep = spec.oklchStep,
                     radius = plan.referenceRadii[order[i] - 1], tMin = spec.tMin, tMax = spec.tMax,
                     startSeconds = i * blockSeconds, endSeconds = end,
                     transitionStartSeconds = last ? end : end - settings.colorTransitionSeconds
@@ -463,16 +540,32 @@ namespace ColorGrain.Search
             }
 
             // Size targets are spread evenly through the sequence: one at a random place in each
-            // stretch of 1 / fraction targets.
+            // stretch of 1 / fraction targets. A color keeps one target per multiple where it can,
+            // so the place is taken from colors that have targets to spare.
             int count = onsets.Count;
             var isSize = new bool[count];
+            var blockOf = new int[count];
+            var colorTargetsLeft = new int[phase.blocks.Length];
+            for (int i = 0; i < count; i++)
+            {
+                blockOf[i] = BlockAt(phase, onsets[i] + settings.fadeInSeconds + .5f * settings.holdSeconds).blockId;
+                colorTargetsLeft[blockOf[i]]++;
+            }
             if (settings.sizeTargetFraction > 0f)
             {
                 float stride = 1f / settings.sizeTargetFraction;
+                var spare = new List<int>();
                 for (float start = 0f; Mathf.RoundToInt(start + stride) <= count; start += stride)
                 {
                     int first = Mathf.RoundToInt(start);
-                    isSize[first + random.NextIndex(Mathf.RoundToInt(start + stride) - first)] = true;
+                    int end = Mathf.RoundToInt(start + stride);
+                    spare.Clear();
+                    for (int i = first; i < end; i++)
+                        if (colorTargetsLeft[blockOf[i]] > phase.multiples.Length)
+                            spare.Add(i);
+                    int pick = spare.Count > 0 ? spare[random.NextIndex(spare.Count)] : first + random.NextIndex(end - first);
+                    isSize[pick] = true;
+                    colorTargetsLeft[blockOf[pick]]--;
                 }
             }
 
@@ -502,7 +595,8 @@ namespace ColorGrain.Search
                     if (!decks.TryGetValue(nominal.colorId, out List<float> deck) || deck.Count == 0)
                         decks[nominal.colorId] = deck = NewDeck(phase.multiples, random);
                     // Deal from the deck. A combination that does not fit the gamut for this color
-                    // (or for the neighbor it fades into) is noted and dropped.
+                    // (or for the neighbor it fades into) is noted and dropped. The same multiple on
+                    // the other side then takes its place, so the color still shows that magnitude.
                     float chosen = 0f;
                     for (int attempt = 0; attempt < 2 && chosen == 0f; attempt++)
                     {
@@ -510,15 +604,24 @@ namespace ColorGrain.Search
                         {
                             float combo = deck[0];
                             deck.RemoveAt(0);
-                            if (Feasible(combo, touched, settings))
-                                chosen = combo;
-                            else if (excluded.Add(nominal.colorId + "/" + combo.ToString("R",
-                                System.Globalization.CultureInfo.InvariantCulture)))
-                                exclusions.Add(new SearchExclusion
+                            for (int side = 0; side < 2 && chosen == 0f; side++)
+                            {
+                                if (side == 1)
                                 {
-                                    colorId = nominal.colorId, signedMultiple = combo,
-                                    reason = "offset exceeds the gamut fraction for this color or its neighbor"
-                                });
+                                    combo = -combo;
+                                    if (!deck.Remove(combo))
+                                        break;
+                                }
+                                if (Feasible(combo, touched, settings))
+                                    chosen = combo;
+                                else if (excluded.Add(nominal.colorId + "/" + combo.ToString("R",
+                                    System.Globalization.CultureInfo.InvariantCulture)))
+                                    exclusions.Add(new SearchExclusion
+                                    {
+                                        colorId = nominal.colorId, signedMultiple = combo,
+                                        reason = "offset exceeds the gamut fraction for this color or its neighbor"
+                                    });
+                            }
                         }
                         if (chosen == 0f)
                             decks[nominal.colorId] = deck = NewDeck(phase.multiples, random);
@@ -590,20 +693,31 @@ namespace ColorGrain.Search
             phase.exclusions = exclusions.ToArray();
         }
 
-        // Every multiple once with each sign, with the signs alternating so that any run of
+        // Every multiple once with each sign. The first half holds every multiple once, so a color
+        // with at least as many color targets as multiples shows every magnitude. The second half
+        // repeats them on the other side in a new order. Signs alternate so that any run of
         // consecutive draws is balanced to within one.
         private static List<float> NewDeck(float[] multiples, SearchRandom random)
         {
-            var first = new List<float>(multiples);
-            var second = new List<float>(multiples);
-            random.Shuffle(first);
-            random.Shuffle(second);
+            var order = new List<float>(multiples);
+            random.Shuffle(order);
             float sign = random.NextIndex(2) == 0 ? 1f : -1f;
             var deck = new List<float>(2 * multiples.Length);
-            for (int i = 0; i < multiples.Length; i++)
+            var even = new List<float>();
+            var odd = new List<float>();
+            for (int i = 0; i < order.Count; i++)
             {
-                deck.Add(sign * first[i]);
-                deck.Add(-sign * second[i]);
+                float value = (i % 2 == 0 ? sign : -sign) * order[i];
+                deck.Add(value);
+                (i % 2 == 0 ? even : odd).Add(-value);
+            }
+            random.Shuffle(even);
+            random.Shuffle(odd);
+            for (int i = 0; i < even.Count; i++)
+            {
+                deck.Add(even[i]);
+                if (i < odd.Count)
+                    deck.Add(odd[i]);
             }
             return deck;
         }
@@ -709,6 +823,7 @@ namespace ColorGrain.Search
                 failures.Add($"{name}: blocks do not cover the phase.");
 
             var perColor = new Dictionary<int, int[]>();
+            var magnitudes = new Dictionary<int, HashSet<float>>();
             var regionCounts = new int[RegionColumns * RegionRows];
             for (int i = 0; i < phase.targets.Length; i++)
             {
@@ -732,6 +847,9 @@ namespace ColorGrain.Search
                     if (!perColor.TryGetValue(target.colorId, out int[] signs))
                         perColor[target.colorId] = signs = new int[2];
                     signs[target.signedMultiple > 0f ? 0 : 1]++;
+                    if (!magnitudes.TryGetValue(target.colorId, out HashSet<float> seen))
+                        magnitudes[target.colorId] = seen = new HashSet<float>();
+                    seen.Add(Mathf.Abs(target.signedMultiple));
                 }
 
                 for (int j = 0; j < i; j++)
@@ -751,9 +869,16 @@ namespace ColorGrain.Search
             foreach (SearchExclusion exclusion in phase.exclusions)
                 limited.Add(exclusion.colorId);
             foreach (KeyValuePair<int, int[]> entry in perColor)
-                if (!limited.Contains(entry.Key) && Mathf.Abs(entry.Value[0] - entry.Value[1]) > 1)
+            {
+                if (limited.Contains(entry.Key))
+                    continue;
+                if (Mathf.Abs(entry.Value[0] - entry.Value[1]) > 1)
                     failures.Add($"{name}: color {entry.Key} has unbalanced signs "
                         + $"({entry.Value[0]} positive, {entry.Value[1]} negative).");
+                // A color shows as many different multiples as its number of color targets allows.
+                if (magnitudes[entry.Key].Count < Mathf.Min(phase.multiples.Length, entry.Value[0] + entry.Value[1]))
+                    failures.Add($"{name}: color {entry.Key} repeats a multiple before showing every multiple.");
+            }
             if (phase.phase == "main")
                 foreach (ColorBlock block in phase.blocks)
                     if (!perColor.TryGetValue(block.colorId, out int[] signs) || signs[0] + signs[1] < 3)
@@ -794,21 +919,61 @@ namespace ColorGrain.Search
                 }
             }
 
-            // On its plateau a color target sits at c + m * r * u exactly.
+            // On its plateau a color target sits at c + m * r * u exactly. On an OKLCH axis the
+            // displayed color, converted back independently, is m * r from the reference along the axis.
             foreach (SearchTarget target in phase.targets)
             {
                 if (target.kind != ColorTarget)
                     continue;
                 float t = target.onsetSeconds + settings.fadeInSeconds + .5f * settings.holdSeconds;
                 evaluator.Evaluate(t, srgb, diameters);
-                Vector3 expected = evaluator.BaseSrgb + target.signedMultiple * evaluator.Radius * plan.unitAxis;
-                if ((srgb[target.itemId] - expected).magnitude > 1e-5f)
+                bool hit;
+                if (plan.axisSpace == AxisSpace.Rgb)
+                    hit = (srgb[target.itemId] - (evaluator.BaseSrgb
+                        + target.signedMultiple * evaluator.Radius * plan.unitAxis)).magnitude <= 1e-5f;
+                else if (evaluator.TransitionWeight > 0f)
+                    continue;
+                else
+                {
+                    ColorBlock block = phase.blocks[evaluator.BlockIndex];
+                    hit = OklchOffsetError(block.referenceSrgb, srgb[target.itemId],
+                        target.signedMultiple * block.radius * plan.unitAxis) <= 2e-5;
+                }
+                if (!hit)
                 {
                     failures.Add($"{name}: target {target.targetId} misses its plateau color.");
                     break;
                 }
             }
         }
+
+        // Largest deviation between the measured offset of a displayed color from its reference, in
+        // local (hue tangent, chroma, lightness) coordinates, and the expected offset.
+        private static double OklchOffsetError(Vector3 referenceSrgb, Vector3 displayedSrgb, Vector3 expected)
+        {
+            SrgbToOklab(referenceSrgb, out double l0, out double a0, out double b0);
+            SrgbToOklab(displayedSrgb, out double l1, out double a1, out double b1);
+            double chroma0 = Math.Sqrt(a0 * a0 + b0 * b0);
+            double chroma1 = Math.Sqrt(a1 * a1 + b1 * b1);
+            // Signed hue angle from the reference to the displayed color. Zero at a gray reference.
+            double hue = chroma0 > 0.0 ? Math.Atan2(a0 * b1 - b0 * a1, a0 * a1 + b0 * b1) : 0.0;
+            return Math.Max(Math.Abs(chroma0 * hue - expected.x),
+                Math.Max(Math.Abs(chroma1 - chroma0 - expected.y), Math.Abs(l1 - l0 - expected.z)));
+        }
+
+        private static void SrgbToOklab(Vector3 srgb, out double lightness, out double a, out double b)
+        {
+            double red = DecodeSrgbExact(srgb.x), green = DecodeSrgbExact(srgb.y), blue = DecodeSrgbExact(srgb.z);
+            double l = Math.Pow(.4122214708 * red + .5363325363 * green + .0514459929 * blue, 1.0 / 3.0);
+            double m = Math.Pow(.2119034982 * red + .6806995451 * green + .1073969566 * blue, 1.0 / 3.0);
+            double s = Math.Pow(.0883024619 * red + .2817188376 * green + .6299787005 * blue, 1.0 / 3.0);
+            lightness = .2104542553 * l + .7936177850 * m - .0040720468 * s;
+            a = 1.9779984951 * l - 2.4285922050 * m + .4505937099 * s;
+            b = .0259040371 * l + .7827717662 * m - .8086757660 * s;
+        }
+
+        private static double DecodeSrgbExact(double channel) => channel <= .04045
+            ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4);
 
         public static string Summary(SearchPlan plan)
         {
@@ -821,7 +986,7 @@ namespace ColorGrain.Search
                 if (target.separationRelaxed)
                     relaxed++;
             }
-            return $"{plan.items.Length} discs, axis {plan.axisId}, {main.blocks.Length} colors, "
+            return $"{plan.items.Length} discs, {AxisLabel(plan)}, {main.blocks.Length} colors, "
                 + $"{main.targets.Length} targets ({colorTargets} color, {main.targets.Length - colorTargets} size), "
                 + $"{main.exclusions.Length} excluded combinations, {relaxed} relaxed separations, "
                 + $"largest color step {main.worstColorStepSrgb:F2}, break at {main.pauseAtSeconds:F1} s";
@@ -865,13 +1030,14 @@ namespace ColorGrain.Search
         {
             SearchSettings settings = plan.settings;
             ColorBlock block = SearchProtocol.BlockAt(phase, seconds);
+            ColorBlock next = null;
             BlockIndex = block.blockId;
             TransitionWeight = 0f;
             BaseSrgb = block.referenceSrgb;
             Radius = block.radius;
             if (seconds > block.transitionStartSeconds && block.blockId + 1 < phase.blocks.Length)
             {
-                ColorBlock next = phase.blocks[block.blockId + 1];
+                next = phase.blocks[block.blockId + 1];
                 TransitionWeight = SearchProtocol.Smooth((seconds - block.transitionStartSeconds)
                     / (block.endSeconds - block.transitionStartSeconds));
                 BaseSrgb = Vector3.Lerp(block.referenceSrgb, next.referenceSrgb, TransitionWeight);
@@ -902,10 +1068,15 @@ namespace ColorGrain.Search
                         * (1f + target.sizeIncrement * weight);
             }
 
+            // Between two base colors every disc blends, in sRGB, from its color in this block to its
+            // color in the next one at the same multiple. On an RGB axis this equals
+            // BaseSrgb + multiple * Radius * unitAxis.
             int clamped = 0;
             for (int i = 0; i < multiples.Length; i++)
             {
-                Vector3 color = BaseSrgb + multiples[i] * Radius * plan.unitAxis;
+                Vector3 color = SearchProtocol.DiscSrgb(plan, block, multiples[i]);
+                if (next != null)
+                    color = Vector3.Lerp(color, SearchProtocol.DiscSrgb(plan, next, multiples[i]), TransitionWeight);
                 for (int channel = 0; channel < 3; channel++)
                     if (color[channel] < 0f || color[channel] > 1f)
                     {

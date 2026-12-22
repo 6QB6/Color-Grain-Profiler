@@ -72,6 +72,7 @@ namespace ColorGrain.Search
         private float nextMenuStep;
         private string participantId = "";
         private string feedback = "";
+        private string axisLabel = "";
         private float feedbackUntil;
 
         // Task clock. It only advances while the stimulus is on screen.
@@ -125,6 +126,7 @@ namespace ColorGrain.Search
             {
                 settings.Validate();
                 search.Validate();
+                axisLabel = SearchProtocol.AxisLabel(search);
                 if (rigPrefab == null || searchShader == null || koreanFont == null)
                     throw new InvalidOperationException("The scene requires the XR rig, search shader and Korean font.");
                 if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset)
@@ -355,7 +357,7 @@ namespace ColorGrain.Search
             string mode = headset ? "VR 본 실험" : CanUseDebug ? "키보드 디버그" : "헤드셋 연결 대기";
             string other = SceneSwitch.Available(SceneSwitch.ProfilerScene)
                 ? $"\n{SceneSwitch.Hint}  색 조절 과제(Profiler)로 전환" : "";
-            panel.ShowText($"시선 과제  |  참가자 ID  |  {mode}\n{(participantId.Length == 0 ? "_" : participantId)}\n"
+            panel.ShowText($"시선 과제  |  {axisLabel}  |  참가자 ID  |  {mode}\n{(participantId.Length == 0 ? "_" : participantId)}\n"
                 + $"<  {choice}  >\n스틱 좌우  선택   {settings.confirmLabel}  추가 또는 시작\n키보드 입력 후 Enter로 시작"
                 + other, CurrentFeedback());
         }

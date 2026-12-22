@@ -99,7 +99,7 @@ For OKLCH, the analysis builds 12 symmetric tangent endpoints from the six measu
 
 ## Gaze search task
 
-`Assets/Scenes/ColorGrainSearch.unity` is a ten-minute visual search task for estimating the Profiler radii from eye movements. It tests one adjustment axis at a time. The code is in `Assets/ColorGrain/Search/`.
+`Assets/Scenes/ColorGrainSearch.unity` is a ten-minute visual search task for estimating the Profiler radii from eye movements. It tests one adjustment axis at a time. The default is the OKLCH Hue axis, which pairs with an OKLCH Profiler run limited to Hue (see [Settings](#settings)). The code is in `Assets/ColorGrain/Search/`.
 
 The display is open loop. Nothing on screen reacts to gaze or to buttons while the task runs. The whole stimulus is a function of the saved schedule and the task clock, so every participant with the same schedule sees the same frames.
 
@@ -111,23 +111,38 @@ The display is open loop. Nothing on screen reacts to gaze or to buttons while t
 | Background | Uniform. The mean of the 16 mosaic palette colors, averaged in linear light and encoded back to sRGB. |
 | Discs | 60 filled discs with a 2.2° diameter and a 4 arcmin black outline on a hexagonal grid with a 4.4° pitch (rows of 9, 8, 9, 8, 9, 8, 9) and a per-run position jitter of ±0.3°. Discs are always visible. |
 | Geometry | Disc positions use `d·tan(θ)` per axis from the aligned eye position. Disc shape is corrected for oblique viewing so that each disc subtends its nominal angle to within 1% anywhere on the panel. |
-| Colors | Gamma-encoded sRGB, decoded once on the CPU as on the Profiler panel. Every disc is at `c + m·R(c)·u`, where `c` is the current reference color, `u` the unit vector of the selected axis, `R(c)` the reference radius for that color and `m` a signed multiple. |
+| Colors | Gamma-encoded sRGB, decoded once on the CPU as on the Profiler panel. Every disc shows the Profiler's comparison color at `t = m·R(c)` on the selected axis, where `c` is the current reference color, `R(c)` the reference radius for that color and `m` a signed multiple. On an OKLCH axis this is the sRGB color of `LCH(c) + m·R(c)·step`, with `R(c)` in local Oklab distance. On the Hue axis lightness and chroma stay fixed and the hue angle changes by `m·R(c)/C` radians. On an RGB axis the color is `c + m·R(c)·u` with `R(c)` in sRGB units. |
 | Non-target discs | Each disc keeps a fixed multiple drawn from ±0.1, so the array is never perfectly uniform. |
-| Color targets | Multiples of 0.3, 0.5, 0.75, 1.0, 1.5 and 2.0 with both signs (`Search → Color Multiples`). With the default radius of 0.06 the largest target is 0.12 sRGB units from the reference color, which stays inside the gamut limit for every reference color on every axis. A target fades in over 1 s, holds for 8 s and fades out over 1 s (smoothstep). A new target starts every 1.6 to 2.4 s, so four to seven are on screen. |
-| Size targets | About 12% of targets grow in diameter by 6, 10 or 15% instead of changing color. They measure the perceptual span that does not depend on color. |
-| Reference colors | All 35 by default, one block of 600 / 35 ≈ 17.1 s each. The base color moves to the next one over the last second of a block. The order is a random walk with steps of at most 0.6 sRGB units. |
+| Color targets | Multiples of 0.3, 0.5, 0.75, 1.0, 1.5 and 2.0 with both signs (`Search → Color Multiples`). With the default OKLCH radius of 0.025 the largest target is 0.05 in Oklab distance. A color shows every multiple once before one repeats: its first six color targets use all six multiples with alternating signs, and the next six use the other side. A target fades in over 1 s, holds for 8 s and fades out over 1 s (smoothstep). A new target starts every 1.6 to 2.4 s, so four to seven are on screen. |
+| Size targets | About 12% of targets grow in diameter by 6, 10 or 15% instead of changing color. They measure the perceptual span that does not depend on color. They are spread evenly over the task, one in every stretch of about eight targets. |
+| Reference colors | The 30 chromatic colors on the default Hue axis, one block of 20 s each. Gray references have no hue or chroma direction and are left out, as in the Profiler's OKLCH plan. The Lightness axis and the RGB axes use all 35 colors in blocks of 600 / 35 ≈ 17.1 s. The base color moves to the next one over the last second of a block. During that second each disc blends in sRGB from its color in this block to its color in the next. The order is a random walk with steps of at most 0.6 sRGB units. |
 | Break | One planned break on the block boundary nearest 300 s. No target is on screen at the break and the task clock stops during it. |
 | Start and resume | The array fades in from the alignment screen over 1 s. The task clock starts, or resumes, when the fade is complete. `frames.csv` records this as `array_visibility`. |
 | Target placement | At least 6° from targets that are still on screen, never on a disc that changed in the last 6 s, and balanced over a 3 × 2 partition of the panel. |
 
-Offsets that would exceed 95% of the gamut limit for a color, or for the neighbor it fades into, are dropped and listed under `exclusions` in the plan.
+Offsets that would exceed 95% of the gamut limit for a color, or for the neighbor it fades into, are dropped and listed under `exclusions` in the plan. The same multiple on the other side then takes its place, so the color still shows that magnitude. The reference radius is never reduced to fit the gamut.
+
+On the Hue axis with the default radius, 333 of the 360 combinations of color, multiple and side fit. Eight reference colors near the gamut boundary lose larger multiples. The largest multiples they can show on the positive and negative side are:
+
+| Color ID | sRGB | + | − |
+| --- | --- | --- | --- |
+| 2 | (0.2, 0.2, 0.5) | 2.0 | 1.5 |
+| 3 | (0.2, 0.2, 0.8) | 2.0 | 1.0 |
+| 4 | (0.2, 0.5, 0.2) | 0.75 | 1.5 |
+| 6 | (0.2, 0.5, 0.8) | 2.0 | 0.75 |
+| 7 | (0.2, 0.8, 0.2) | 0.3 | 0.75 |
+| 8 | (0.2, 0.8, 0.5) | 0.5 | 2.0 |
+| 16 | (0.5, 0.8, 0.2) | 2.0 | 0.75 |
+| 19 | (0.8, 0.2, 0.2) | 1.0 | 2.0 |
+
+Both default radii are placeholders until pilot data exist.
 
 ### Session flow
 
 1. Participant ID and panel alignment. Alignment shows the discs in light gray on a dark panel.
 2. Gaze validation: nine dots (±16° × ±10°), 1.5 s each, with fades. With a real-time gaze source the mean error is shown and the researcher decides whether to continue or repeat.
 3. Head synchronization: the participant nods and shakes the head for 5 s, which gives a signal for aligning the Neon IMU with the headset pose afterwards.
-4. Practice: 60 s with easy targets (multiples of 1.5 and 2.5).
+4. Practice: 60 s with easy targets (multiples of 1.5 and 2.5) on four colors that can show them on both sides.
 5. Main task: 600 s with the planned break.
 6. Validation and head synchronization again.
 
@@ -137,16 +152,18 @@ The pause button (left Y, or R/Esc in debug mode) and loss of headset tracking s
 
 Set these on the `Color Grain Search` component before opening a participant ID.
 
-- `Search → Axis Id`: axis 1–7 in the order listed above. The default is 7, `(-1,1,1)`.
-- `Search → Color Ids`: optional subset of reference colors. Blocks stretch to fill the task.
+- `Search → Axis Space` and `Search → Axis Id`: the axis of the color targets. The default is OKLCH with axis 1, Hue. OKLCH axes are 1 Hue, 2 Chroma, 3 Lightness, 4 H+C, 5 H+L and 6 C+L. RGB axes are 1–7 in the order listed above. The participant ID screen shows the selected axis.
+- `Search → Color Ids`: optional subset of reference colors. Blocks stretch to fill the task. The gray references (IDs 1, 14, 27, 28 and 35) are only allowed on the Lightness axis and the RGB axes.
 - `Search → Neon Host`: IP address of the Neon Companion phone. See below.
-- Reference radii: put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Reference Radius` (0.06).
+- Reference radii: put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Oklch Reference Radius` (0.025 in Oklab distance) on an OKLCH axis and `Default Reference Radius` (0.06 in sRGB units) on an RGB axis.
 
 ```json
-{ "axisId": 7, "source": "pilot medians", "radii": [0.061, 0.058, 0.064] }
+{ "axisSpace": "oklch", "axisId": 1, "source": "pilot medians", "radii": [0, 0.024, 0.027] }
 ```
 
-`radii` must hold 35 values in color ID order (the example is shortened), and `axisId` must match the `Axis Id` setting.
+`radii` must hold 35 values in color ID order (the example is shortened). `axisSpace` (`"oklch"` or `"rgb"`, `"rgb"` when absent) and `axisId` must match the settings. Radii are in the Profiler's units for that axis: local Oklab distance on OKLCH axes and sRGB units on RGB axes, which is `r` in `direction_summary.json`. Entries of colors the axis does not use are ignored, so the gray references can be 0 on the Hue axis.
+
+To measure the matching ground truth, select **OKLCH** on the Profiler's first screen with `Settings → Oklch Axis Ids` set to `[1]`. That plan has the same 30 colors on the Hue axis in one session, and its comparison color at `t` is the color a disc shows at `m·R(c) = t`.
 
 Each run of a participant gets the next run index, and the schedule seed is derived from the participant ID and that index. A retest therefore uses a different schedule.
 
@@ -164,9 +181,9 @@ Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/
 
 | File | Contents |
 | --- | --- |
-| `plan.json` | All settings, the axis, the 60 disc positions in degrees with their background multiples, the background color, the reference radii and their source, both phases with their color blocks and every target (onset, disc, kind, signed multiple or size increment), exclusions, and seeds. |
+| `plan.json` | All settings, the axis space (`axisSpace` is 0 for RGB and 1 for OKLCH, as in the Profiler plan) and axis, the 60 disc positions in degrees with their background multiples, the background color, the reference radii with their units and source, both phases with their color blocks (reference color, OKLCH reference and step on OKLCH axes, radius and gamut interval) and every target (onset, disc, kind, signed multiple or size increment), exclusions, and seeds. |
 | `run.json` | Headset, refresh rate, resolution, rendering settings, gaze source, Companion address, calibration notes. |
-| `frames.csv` | One row per frame from the first alignment on: clock, stage, task time, color block, transition weight, base color, radius, number of targets on screen, array visibility, head pose, eye-to-panel distance. |
+| `frames.csv` | One row per frame from the first alignment on: clock, stage, task time, color block, transition weight, base color, radius in the units of the axis, number of targets on screen, array visibility, head pose, eye-to-panel distance. |
 | `targets_state.csv` | One row per frame and target on screen with the envelope weight. |
 | `gaze_rt.csv` | Real-time gaze samples as received, with the intersection on the panel in degrees. |
 | `sync.jsonl` | Clock offset estimates (local minus Companion) with the shortest round trip. |
@@ -178,7 +195,7 @@ Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/
 
 ### Verification
 
-- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes and checks disc spacing, block timing, target separation and reuse, sign and region balance, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal `c + m·R·u`, that the same seed reproduces a schedule, and that out-of-gamut offsets are excluded.
+- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes in both spaces and checks disc spacing, block timing, target separation and reuse, sign and region balance, that a color shows every multiple before one repeats, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal the Profiler's comparison color at `t = m·R`, that the same seed reproduces a schedule, and that out-of-gamut offsets are excluded.
 - The same checks run on the actual plan every time a participant is opened.
 
 Check on the headset, because none of this can be verified in the Editor:
