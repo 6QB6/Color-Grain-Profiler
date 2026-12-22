@@ -1,4 +1,4 @@
-"""Export absolute per-observer sRGB radii and centered minimum-volume ellipsoids."""
+"""Analyze RGB or OKLCH adjustments and fit centered minimum-volume ellipsoids."""
 
 import argparse
 import itertools
@@ -14,6 +14,8 @@ import numpy as np
 
 AXES = ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1),
         (1, 1, -1), (1, -1, 1), (-1, 1, 1))
+OKLCH_AXES = (*AXES[:3], (1, 1, 0), (1, 0, 1), (0, 1, 1))
+OKLCH_NAMES = ("Hue", "Chroma", "Lightness", "H+C", "H+L", "C+L")
 COLORS = list(itertools.product((.2, .5, .8), repeat=3))
 COLORS += list(itertools.product((.35, .65), repeat=3))
 REPEATS = 5
@@ -57,11 +59,65 @@ def write_json(path, result):
         temp_path.unlink(missing_ok=True)
 
 
+def srgb_to_oklch(rgb):
+    rgb = np.asarray(rgb)
+    linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
+    if rgb[0] == rgb[1] == rgb[2]:
+        return np.array([np.cbrt(linear[0]), 0, 0])
+    lms = np.cbrt(np.array([
+        [.4122214708, .5363325363, .0514459929],
+        [.2119034982, .6806995451, .1073969566],
+        [.0883024619, .2817188376, .6299787005],
+    ]) @ linear)
+    lightness, a, b = np.array([
+        [.2104542553, .7936177850, -.0040720468],
+        [1.9779984951, -2.4285922050, .4505937099],
+        [.0259040371, .7827717662, -.8086757660],
+    ]) @ lms
+    return np.array([lightness, math.hypot(a, b), math.atan2(b, a)])
+
+
+def oklch_to_srgb(lch):
+    lightness, chroma, hue = lch
+    lab = [lightness, chroma * math.cos(hue), chroma * math.sin(hue)]
+    lms = (np.array([
+        [1, .3963377774, .2158037573],
+        [1, -.1055613458, -.0638541728],
+        [1, -.0894841775, -1.2914855480],
+    ]) @ lab) ** 3
+    linear = np.array([
+        [4.0767416621, -3.3077115913, .2309699292],
+        [-1.2684380046, 2.6097574011, -.3413193965],
+        [-.0041960863, -.7034186147, 1.7076147010],
+    ]) @ lms
+    return np.where(linear <= .0031308, 12.92 * linear,
+                    1.055 * np.maximum(linear, 0) ** (1 / 2.4) - .055)
+
+
+def expected_pairs(oklch):
+    for color_id, (r, g, b) in enumerate(COLORS, 1):
+        axes = (3,) if oklch and r == g == b else range(1, (len(OKLCH_AXES) if oklch else len(AXES)) + 1)
+        for axis in axes:
+            yield color_id, axis
+
+
+def comparison_srgb(trial, t, oklch):
+    reference = vector(trial["referenceSrgb"])
+    if t == 0:
+        return reference
+    if oklch:
+        return oklch_to_srgb(vector(trial["referenceOklch"]) + t * vector(trial["oklchStep"]))
+    return reference + t * vector(trial["unitAxis"])
+
+
 def validate_plan(plan):
-    require(plan["schemaVersion"] == 1 and plan["repeatsPerSide"] == REPEATS
+    space = plan.get("axisSpace", 0)
+    oklch = space == 1
+    require(space in (0, 1) and plan["schemaVersion"] == (2 if oklch else 1)
+            and plan["repeatsPerSide"] == REPEATS
             and plan["trialsPerSession"] == 49, "Unsupported protocol.")
-    require(len(plan["trials"]) == 245, "Plan must contain exactly 245 trials.")
-    expected = set(itertools.product(range(1, 36), range(1, 8)))
+    expected = set(expected_pairs(oklch))
+    require(len(plan["trials"]) == len(expected), f"Plan must contain exactly {len(expected)} trials.")
     for index, trial in enumerate(plan["trials"]):
         color_id, axis_id = trial["colorId"], trial["axisId"]
         require((color_id, axis_id) in expected, "Repeated or unknown color/axis pair.")
@@ -72,9 +128,25 @@ def validate_plan(plan):
         axis = vector(trial["axis"])
         unit = vector(trial["unitAxis"])
         require(np.allclose(reference, COLORS[color_id - 1], atol=2e-7, rtol=0)
-                and np.array_equal(axis, AXES[axis_id - 1])
+                and trial.get("axisSpace", 0) == space
+                and np.array_equal(axis, (OKLCH_AXES if oklch else AXES)[axis_id - 1])
                 and np.allclose(unit, axis / np.linalg.norm(axis), atol=2e-7, rtol=0),
-                "Unexpected sRGB center or direction axis.")
+                "Unexpected reference center or direction axis.")
+        if oklch:
+            center = vector(trial["referenceOklch"])
+            step = vector(trial["oklchStep"])
+            require(trial["axisName"] == OKLCH_NAMES[axis_id - 1]
+                    and np.allclose(center, srgb_to_oklch(reference), atol=1e-6, rtol=0)
+                    and np.allclose([step[2] * center[1], step[1], step[0]], unit, atol=3e-7, rtol=0)
+                    and (center[1] > 0 or step[2] == 0),
+                    "Unexpected OKLCH center or tangent scaling.")
+            require(trial["tMin"] < 0 < trial["tMax"], "Expected two-sided OKLCH adjustment.")
+            for t in (trial["tMin"], trial["tMax"]):
+                rgb = comparison_srgb(trial, t, True)
+                require(np.all((rgb >= -1e-5) & (rgb <= 1 + 1e-5))
+                        and (center + t * step)[1] >= -1e-7 and abs(t * step[2]) <= math.pi + 1e-6,
+                        "Invalid OKLCH adjustment limit.")
+            continue
         nonzero = axis != 0
         ends = np.stack((-reference[nonzero] / unit[nonzero], (1 - reference[nonzero]) / unit[nonzero]))
         require(np.allclose([trial["tMin"], trial["tMax"]],
@@ -89,9 +161,14 @@ def latest_checkpoint(folder, plan, trial):
         if not path.is_file():
             continue
         data = read_json(path)
+        recorded = data["trial"]
+        # Legacy RGB checkpoints predate the extra axis fields.
+        rgb_fields = ("trialId", "sessionId", "colorId", "axisId", "referenceSrgb", "axis", "unitAxis", "tMin", "tMax")
+        matches = recorded == trial if plan.get("axisSpace", 0) == 1 else (
+            recorded.get("axisSpace", 0) == 0 and all(recorded[key] == trial[key] for key in rgb_fields))
         require(data["revision"] > 0 and data["revision"] % 2 == slot
                 and data["participantId"] == plan["participantId"] and data["dataMode"] == plan["dataMode"]
-                and data["trial"] == trial and data["repeatsPerSide"] == REPEATS,
+                and matches and data["repeatsPerSide"] == REPEATS,
                 f"Checkpoint does not match plan or slot: {path.name}")
         available.append(data)
     return max(available, key=lambda data: data["revision"], default=None)
@@ -101,7 +178,9 @@ def summarize_trial(plan, trial, checkpoint):
     samples = {1: [], -1: []}
     stage = 0
     boundaries = set()
-    reference, unit = vector(trial["referenceSrgb"]), vector(trial["unitAxis"])
+    oklch = plan.get("axisSpace", 0) == 1
+    if oklch:
+        center, step = vector(trial["referenceOklch"]), vector(trial["oklchStep"])
     for event in checkpoint["events"] if checkpoint else ():
         t, side, kind = event["t"], event["side"], event["eventType"]
         preflight = stage < 2
@@ -114,9 +193,14 @@ def summarize_trial(plan, trial, checkpoint):
                 and all(event[field] == trial[field] for field in (
                     "sessionId", "trialId", "colorId", "axisId", "axis", "unitAxis", "referenceSrgb"))
                 and trial["tMin"] <= t <= trial["tMax"]
-                and np.allclose(vector(event["comparisonSrgb"]), reference + t * unit, atol=3e-7, rtol=0)
+                and np.allclose(vector(event["comparisonSrgb"]), comparison_srgb(trial, t, oklch),
+                                atol=1e-5 if oklch else 3e-7, rtol=0)
                 and event["atGamutBoundary"] == boundary,
                 f"Invalid raw event in trial {trial['trialId']}.")
+        if oklch:
+            require(event.get("axisSpace") == 1 and event["axisName"] == trial["axisName"]
+                    and np.allclose(vector(event["comparisonOklch"]), center + t * step, atol=2e-6, rtol=0),
+                    "OKLCH response does not match its stimulus trajectory.")
         if kind == "gamut_boundary":
             require(boundary and side * t > 0 and not event["valid"] and side not in boundaries,
                     "Repeated or invalid gamut contact.")
@@ -147,13 +231,17 @@ def summarize_trial(plan, trial, checkpoint):
     status = "unstarted" if checkpoint is None else "incomplete"
     if stage == 2 + 2 * REPEATS:
         status = "ok" if radius is not None else "insufficient_valid_turning_points"
-    return {
+    result = {
         "trial_id": trial["trialId"], "session_id": trial["sessionId"],
         "color_id": trial["colorId"], "axis_id": trial["axisId"],
         "reference_srgb": trial["referenceSrgb"], "unit_axis": trial["unitAxis"],
         "n_plus": len(samples[1]), "n_minus": len(samples[-1]),
         "t_plus": plus, "t_minus": minus, "r": radius, "status": status,
     }
+    if oklch:
+        result.update(axis_name=trial["axisName"], reference_oklch=trial["referenceOklch"],
+                      oklch_step=trial["oklchStep"])
+    return result
 
 
 def centered_mvee(offsets):
@@ -200,33 +288,56 @@ def centered_mvee(offsets):
     raise ValueError("Centered minimum-volume solver did not meet its volume certificate.")
 
 
-def fit_color(color_id, directions):
+def fit_color(color_id, directions, oklch=False):
     ok = [item for item in directions if item["status"] == "ok"]
-    center = vector(directions[0]["reference_srgb"])
+    reference_srgb = directions[0]["reference_srgb"]
+    center = vector(reference_srgb)
+    matrix_key, lengths_key = "sigma_srgb_squared", "semiaxis_lengths_srgb"
+    center_key, endpoints_key = "center_srgb", "symmetric_endpoints_srgb"
     offsets = np.array([item["r"] * vector(item["unit_axis"]) for item in ok])
+    if oklch:
+        lightness, chroma, hue = vector(directions[0]["reference_oklch"])
+        cosine, sine = math.cos(hue), math.sin(hue)
+        center = np.array([lightness, chroma * cosine, chroma * sine])
+        # Transform local (hue tangent, chroma, lightness) offsets to Cartesian (L, a, b).
+        basis = np.array([[0, 0, 1], [-sine, cosine, 0], [cosine, sine, 0]])
+        offsets = offsets.reshape(-1, 3) @ basis.T
+        matrix_key, lengths_key = "sigma_oklab_squared", "semiaxis_lengths_oklab"
+        center_key, endpoints_key = "center_oklab", "symmetric_tangent_endpoints_oklab"
     endpoints = [json_vector(center + sign * offset) for offset in offsets for sign in (1, -1)]
     result = {
-        "color_id": color_id, "center_srgb": json_vector(center),
+        "color_id": color_id, center_key: json_vector(center),
         "input_axis_count": len(ok), "input_endpoint_count": len(endpoints),
         "input_valid_turning_point_count": sum(item["n_plus"] + item["n_minus"] for item in directions),
-        "symmetric_endpoints_srgb": endpoints,
-        "status": "insufficient_data", "sigma_srgb_squared": None,
-        "eigenvectors_columns": None, "semiaxis_lengths_srgb": None,
+        endpoints_key: endpoints,
+        "status": "insufficient_data", matrix_key: None,
+        "eigenvectors_columns": None, lengths_key: None,
     }
-    if len(ok) != len(AXES):
+    if oklch:
+        result["reference_srgb"] = reference_srgb
+        if chroma == 0:
+            result["lightness_interval"] = None
+            if ok:
+                item = ok[0]
+                result.update(status="lightness_only", lightness_interval={
+                    "L_minus": lightness + item["t_minus"], "L_plus": lightness + item["t_plus"], "radius": item["r"],
+                })
+            return result
+    if len(ok) != len(OKLCH_AXES if oklch else AXES):
         return result
     try:
         sigma, iterations, gap = centered_mvee(offsets)
         values, basis = np.linalg.eigh(sigma)
         require(np.all(values > 0), "Sigma is not positive definite.")
         maximum = float(np.max(np.einsum("ij,ji->i", offsets, np.linalg.solve(sigma, offsets.T))))
-        require(maximum <= 1 + 1e-10, "Fitted ellipsoid does not contain all 14 endpoints.")
+        require(maximum <= 1 + 1e-10, "Fitted ellipsoid does not contain all endpoints.")
         order = np.argsort(values)[::-1]
         result.update(
-            status="ok", sigma_srgb_squared=sigma.tolist(), eigenvectors_columns=basis[:, order].tolist(),
-            semiaxis_lengths_srgb=np.sqrt(values[order]).tolist(), solver_iterations=iterations,
+            status="ok", eigenvectors_columns=basis[:, order].tolist(), solver_iterations=iterations,
             max_endpoint_quadratic_form=maximum, volume_relative_certificate_gap=gap,
         )
+        result[matrix_key] = sigma.tolist()
+        result[lengths_key] = np.sqrt(values[order]).tolist()
     except (ValueError, np.linalg.LinAlgError) as error:
         result.update(status="fit_failed", detail=str(error))
     return result
@@ -238,6 +349,7 @@ def analyze(folder, allow_debug=False):
     require(mode == "study" or (mode == "debug" and allow_debug),
             "Pass --allow-debug to analyze keyboard data.")
     validate_plan(plan)
+    oklch = plan.get("axisSpace", 0) == 1
     directions = []
     seen_unfinished = False
     for trial in plan["trials"]:
@@ -247,19 +359,26 @@ def analyze(folder, allow_debug=False):
             seen_unfinished = True
         directions.append(summarize_trial(plan, trial, checkpoint))
     ellipsoids = [fit_color(i, sorted((item for item in directions if item["color_id"] == i),
-                                     key=lambda item: item["axis_id"])) for i in range(1, 36)]
+                                     key=lambda item: item["axis_id"]), oklch) for i in range(1, len(COLORS) + 1)]
     common = {
         "schema_version": 1, "participant_id": plan["participantId"], "data_mode": mode,
         "coordinate_space": "gamma-encoded sRGB [0,1]", "participant_scale_normalization": "none",
     }
+    if oklch:
+        common.update(schema_version=2, axis_space="OKLCH", coordinate_space="Oklab (L, a, b)",
+                      direction_units="Local Oklab distance at the reference",
+                      endpoint_model="Symmetric tangent offsets at the reference")
     counts = {
         "valid_turning_points": sum(item["n_plus"] + item["n_minus"] for item in directions),
         "valid_direction_radii": sum(item["status"] == "ok" for item in directions),
         "valid_ellipsoids": sum(item["status"] == "ok" for item in ellipsoids),
     }
+    if oklch:
+        counts["valid_lightness_intervals"] = sum(item["status"] == "lightness_only" for item in ellipsoids)
     write_json(folder / "direction_summary.json", {**common, "directions": directions})
     write_json(folder / "ellipsoids.json", {
-        **common, **counts, "equation": "(x-c0)^T inverse(sigma_srgb_squared) (x-c0) <= 1",
+        **common, **counts,
+        "equation": "(x-c0)^T inverse(" + ("sigma_oklab_squared" if oklch else "sigma_srgb_squared") + ") (x-c0) <= 1",
         "method": "Centered minimum-volume enclosing ellipsoid, D-optimal dual with volume bound",
         "ellipsoids": ellipsoids,
     })
@@ -346,6 +465,23 @@ def self_test():
     np.testing.assert_allclose(sigma, np.diag(semiaxes ** 2), atol=3e-8)
     print("PASS: 35 unique colors, 245 trials, unit axes, dual-slot deduplication, "
           "2450 valid points, 245 radii, 35 spheres, censoring, anisotropic enclosing fit")
+
+    require(len(list(expected_pairs(True))) == 185, "Unexpected OKLCH trial count.")
+    for rgb in COLORS:
+        np.testing.assert_allclose(oklch_to_srgb(srgb_to_oklch(rgb)), rgb, atol=3e-7, rtol=0)
+
+    def oklch_direction(rgb, axis):
+        return dict(reference_srgb=json_vector(rgb), reference_oklch=json_vector(srgb_to_oklch(rgb)),
+                    unit_axis=json_vector(axis / np.linalg.norm(axis)), status="ok",
+                    n_plus=5, n_minus=5, r=.002, t_plus=.002, t_minus=-.002)
+
+    chromatic = fit_color(1, [oklch_direction((.2, .5, .8), np.array(axis)) for axis in OKLCH_AXES], True)
+    require(chromatic["status"] == "ok", "OKLCH tangent sphere fit failed.")
+    np.testing.assert_allclose(chromatic["sigma_oklab_squared"], .002 ** 2 * np.eye(3), atol=1e-10)
+    gray = fit_color(2, [oklch_direction((.5, .5, .5), np.array(OKLCH_AXES[2]))], True)
+    require(gray["status"] == "lightness_only" and gray["lightness_interval"]["radius"] == .002
+            and gray["sigma_oklab_squared"] is None, "Incorrect gray reference result.")
+    print("PASS: OKLCH sRGB round trips, 185 planned trials, local Oklab fitting, and gray Lightness interval.")
 
 
 def main():

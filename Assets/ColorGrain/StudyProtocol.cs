@@ -4,6 +4,8 @@ using UnityEngine;
 
 namespace ColorGrain
 {
+    public enum AxisSpace { Rgb, Oklch }
+
     [Serializable]
     public sealed class StudySettings
     {
@@ -59,6 +61,10 @@ namespace ColorGrain
     [Serializable]
     public sealed class TrialSpec
     {
+        public AxisSpace axisSpace;
+        public string axisName;
+        public Vector3 referenceOklch;
+        public Vector3 oklchStep;
         public int trialId;
         public int sessionId;
         public int colorId;
@@ -68,12 +74,20 @@ namespace ColorGrain
         public Vector3 unitAxis;
         public float tMin;
         public float tMax;
+
+        public Vector3 ComparisonAt(float t)
+        {
+            if (axisSpace == AxisSpace.Rgb)
+                return referenceSrgb + t * unitAxis;
+            return t == 0f ? referenceSrgb : OklchProtocol.ToSrgb(referenceOklch + t * oklchStep);
+        }
     }
 
     [Serializable]
     public sealed class StudyPlan
     {
         public int schemaVersion = StudyProtocol.SchemaVersion;
+        public AxisSpace axisSpace;
         public string participantId;
         public string dataMode;
         public int orderingSeed;
@@ -86,11 +100,17 @@ namespace ColorGrain
         public string createdUtc;
         public StudySettings settings;
         public TrialSpec[] trials;
+        public int SessionCount => (trials.Length + trialsPerSession - 1) / trialsPerSession;
+        public int SessionLength(int sessionId) =>
+            Math.Min(trialsPerSession, trials.Length - (sessionId - 1) * trialsPerSession);
     }
 
     [Serializable]
     public sealed class TrialEvent
     {
+        public AxisSpace axisSpace;
+        public string axisName;
+        public Vector3 comparisonOklch;
         public string participantId;
         public string dataMode;
         public string runId;
@@ -134,7 +154,7 @@ namespace ColorGrain
         public bool IsPreflight => stageIndex < 2;
         public int Side => stageIndex % 2 == 0 ? 1 : -1;
         public int Repetition => IsPreflight ? 0 : (stageIndex - 2) / 2 + 1;
-        public Vector3 Comparison => trial.referenceSrgb + t * trial.unitAxis;
+        public Vector3 Comparison => trial.ComparisonAt(t);
 
         public void Move(float delta)
         {
@@ -192,6 +212,8 @@ namespace ColorGrain
             events.Add(new TrialEvent
             {
                 participantId = participantId, dataMode = dataMode, runId = runId,
+                axisSpace = trial.axisSpace, axisName = trial.axisName,
+                comparisonOklch = trial.axisSpace == AxisSpace.Oklch ? trial.referenceOklch + t * trial.oklchStep : Vector3.zero,
                 sessionId = trial.sessionId, trialId = trial.trialId,
                 colorId = trial.colorId, axisId = trial.axisId, referenceSrgb = trial.referenceSrgb,
                 axis = trial.axis, unitAxis = trial.unitAxis, eventType = kind, stageIndex = stageIndex,
@@ -237,15 +259,23 @@ namespace ColorGrain
                         colors.Add(new Vector3(red, green, blue));
         }
 
-        public static StudyPlan MakePlan(string participant, string mode, StudySettings settings)
+        public static StudyPlan MakePlan(string participant, string mode, StudySettings settings, AxisSpace space = AxisSpace.Rgb)
         {
             int seed = StableSeed(participant);
             var random = new StableRandom(seed);
             List<Vector3> colors = ReferenceColors();
             var trials = new List<TrialSpec>(colors.Count * Axes.Length);
+            int axisCount = space == AxisSpace.Oklch ? OklchProtocol.AxisCount : Axes.Length;
             for (int colorId = 0; colorId < colors.Count; colorId++)
-                for (int axisId = 0; axisId < Axes.Length; axisId++)
-                    trials.Add(MakeTrial(colors[colorId], colorId + 1, axisId + 1));
+            {
+                Vector3 color = colors[colorId];
+                for (int axisId = 1; axisId <= axisCount; axisId++)
+                {
+                    if (space == AxisSpace.Oklch && OklchProtocol.IsNeutral(color) && axisId != OklchProtocol.LightnessAxis)
+                        continue;
+                    trials.Add(MakeTrial(color, colorId + 1, axisId, space));
+                }
+            }
 
             for (int i = trials.Count - 1; i > 0; i--)
             {
@@ -260,14 +290,18 @@ namespace ColorGrain
 
             return new StudyPlan
             {
+                schemaVersion = space == AxisSpace.Oklch ? 2 : SchemaVersion, axisSpace = space,
                 participantId = participant, dataMode = mode, settings = settings,
                 orderingSeed = seed, mosaicSeed = StableSeed(participant + "/" + settings.mosaicSeedSalt) & 0x00ffffff,
                 createdUtc = UtcNow(), trials = trials.ToArray()
             };
         }
 
-        public static TrialSpec MakeTrial(Vector3 color, int colorId, int axisId)
+        public static TrialSpec MakeTrial(Vector3 color, int colorId, int axisId, AxisSpace space = AxisSpace.Rgb)
         {
+            if (space == AxisSpace.Oklch)
+                return OklchProtocol.MakeTrial(color, colorId, axisId);
+
             Vector3 axis = Axes[axisId - 1];
             Vector3 unit = axis.normalized;
             float lower = float.NegativeInfinity;

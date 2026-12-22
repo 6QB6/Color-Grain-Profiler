@@ -13,6 +13,7 @@ namespace ColorGrain
     {
         public string participantId;
         public string dataMode;
+        public AxisSpace axisSpace;
         public string runId;
         public string startedUtc;
         public string applicationVersion;
@@ -75,7 +76,7 @@ namespace ColorGrain
         public bool HasMainProgress => FirstUnfinished > 0 || main[0] != null;
         public int FirstUnfinished { get; private set; }
 
-        public StudyStorage(string root, string participant, string mode, StudySettings settings)
+        public StudyStorage(string root, string participant, string mode, StudySettings settings, AxisSpace space = AxisSpace.Rgb)
         {
             if (!Regex.IsMatch(participant, @"\A[A-Z0-9][A-Z0-9_-]{0,23}\z", RegexOptions.CultureInvariant)
                 || Regex.IsMatch(participant, @"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])\z"))
@@ -83,14 +84,15 @@ namespace ColorGrain
             if (mode != "study" && mode != "debug")
                 throw new ArgumentException("Unknown data mode.");
 
-            participantDirectory = Path.Combine(root, mode, participant);
+            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch") : root;
+            participantDirectory = Path.Combine(protocolRoot, mode, participant);
             Directory.CreateDirectory(participantDirectory);
             participantLock = new FileStream(Path.Combine(participantDirectory, "participant.lock"),
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             try
             {
                 string planPath = Path.Combine(participantDirectory, "plan.json");
-                StudyPlan expected = StudyProtocol.MakePlan(participant, mode, settings);
+                StudyPlan expected = StudyProtocol.MakePlan(participant, mode, settings, space);
                 if (File.Exists(planPath))
                 {
                     Plan = ReadJson<StudyPlan>(planPath);
@@ -128,6 +130,7 @@ namespace ColorGrain
         {
             record.participantId = Plan.participantId;
             record.dataMode = Plan.dataMode;
+            record.axisSpace = Plan.axisSpace;
             record.runId = RunId;
             WriteNewJson(Path.Combine(participantDirectory, "runs", RunId + ".json"), record);
         }
@@ -141,7 +144,7 @@ namespace ColorGrain
 
         public TrialCheckpoint BeginPractice()
         {
-            return NewCheckpoint(StudyProtocol.MakeTrial(new Vector3(.45f, .53f, .42f), 0, 4),
+            return NewCheckpoint(StudyProtocol.MakeTrial(new Vector3(.45f, .53f, .42f), 0, 4, Plan.axisSpace),
                 "practice", 1);
         }
 
@@ -204,7 +207,8 @@ namespace ColorGrain
 
         private void ValidatePlan(StudyPlan expected)
         {
-            if (Plan.schemaVersion != StudyProtocol.SchemaVersion || Plan.participantId != expected.participantId
+            if (Plan.schemaVersion != expected.schemaVersion || Plan.axisSpace != expected.axisSpace
+                || Plan.participantId != expected.participantId
                 || Plan.dataMode != expected.dataMode || Plan.trials == null
                 || Plan.trials.Length != expected.trials.Length || Plan.repeatsPerSide != expected.repeatsPerSide
                 || Plan.trialsPerSession != expected.trialsPerSession || Plan.orderingSeed != expected.orderingSeed
@@ -241,7 +245,11 @@ namespace ColorGrain
 
         private void ExportDirections()
         {
-            var csv = new StringBuilder("participant_id,session_id,trial_id,color_id,axis_id,n_plus,n_minus,t_plus,t_minus,r,status\n");
+            bool oklch = Plan.axisSpace == AxisSpace.Oklch;
+            var csv = new StringBuilder("participant_id,session_id,trial_id,color_id,axis_id,");
+            if (oklch)
+                csv.Append("axis_name,");
+            csv.Append("n_plus,n_minus,t_plus,t_minus,r,status\n");
             foreach (TrialCheckpoint checkpoint in main)
             {
                 if (checkpoint?.Complete != true)
@@ -257,8 +265,10 @@ namespace ColorGrain
                 float tMinus = minus.Count == Plan.repeatsPerSide ? Median(minus) : 0f;
                 TrialSpec trial = checkpoint.trial;
                 csv.Append(Plan.participantId).Append(',').Append(trial.sessionId).Append(',').Append(trial.trialId)
-                    .Append(',').Append(trial.colorId).Append(',').Append(trial.axisId)
-                    .Append(',').Append(plus.Count).Append(',').Append(minus.Count).Append(',')
+                    .Append(',').Append(trial.colorId).Append(',').Append(trial.axisId).Append(',');
+                if (oklch)
+                    csv.Append(trial.axisName).Append(',');
+                csv.Append(plus.Count).Append(',').Append(minus.Count).Append(',')
                     .Append(plus.Count == Plan.repeatsPerSide ? Format(tPlus) : "").Append(',')
                     .Append(minus.Count == Plan.repeatsPerSide ? Format(tMinus) : "").Append(',')
                     .Append(ok ? Format((tPlus - tMinus) * .5f) : "").Append(',')

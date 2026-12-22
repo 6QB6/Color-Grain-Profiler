@@ -36,7 +36,9 @@ namespace ColorGrain.Editor
             string root = Path.Combine(Path.GetTempPath(), "color-grain-verification-" + Guid.NewGuid().ToString("N"));
             try
             {
-                VerifyResume(root, settings);
+                VerifyResume(root, settings, AxisSpace.Rgb);
+                VerifyOklch(settings);
+                VerifyResume(root, settings, AxisSpace.Oklch);
                 VerifyCensoring();
             }
             finally
@@ -44,13 +46,40 @@ namespace ColorGrain.Editor
                 if (Directory.Exists(root))
                     Directory.Delete(root, true);
             }
-            Debug.Log("Color Grain verification passed: 35 unique colors, 245 pairs, 5×49 sessions, unit axes, gamut, durable resume, censoring.");
+            Debug.Log("Color Grain verification passed for RGB and OKLCH trial plans, gamut, resume and censoring.");
         }
 
-        private static void VerifyResume(string root, StudySettings settings)
+        private static void VerifyOklch(StudySettings settings)
+        {
+            StudyPlan plan = StudyProtocol.MakePlan("VERIFY", "debug", settings, AxisSpace.Oklch);
+            Check(plan.trials.Length == 185 && plan.SessionCount == 4 && plan.SessionLength(4) == 38,
+                "OKLCH session sizes");
+            foreach (var color in plan.trials.GroupBy(trial => trial.colorId))
+            {
+                bool neutral = color.First().referenceOklch.y == 0f;
+                Check(neutral ? color.Count() == 1 && color.First().axisName == "Lightness"
+                    : color.Select(trial => trial.axisId).Distinct().Count() == 6, "OKLCH axis coverage");
+            }
+            foreach (TrialSpec trial in plan.trials)
+            {
+                Vector3 tangent = new Vector3(trial.oklchStep.z * trial.referenceOklch.y,
+                    trial.oklchStep.y, trial.oklchStep.x);
+                Check((tangent - trial.unitAxis).magnitude < .000001f, "OKLCH equal local Oklab contributions");
+                Check(trial.ComparisonAt(0f).Equals(trial.referenceSrgb), "Exact reference at zero");
+                Check(trial.tMin < -StudyProtocol.MinimumSignedAdjustment
+                    && trial.tMax > StudyProtocol.MinimumSignedAdjustment, "OKLCH supports both response directions");
+                for (int i = 0; i <= 16; i++)
+                {
+                    float t = i == 16 ? trial.tMax : trial.tMin + (trial.tMax - trial.tMin) * (i / 16f);
+                    Check(StudyProtocol.InGamut(trial.ComparisonAt(t)), "OKLCH trajectory stays inside sRGB gamut");
+                }
+            }
+        }
+
+        private static void VerifyResume(string root, StudySettings settings, AxisSpace space)
         {
             TrialSpec[] order;
-            using (var store = new StudyStorage(root, "VERIFY", "debug", settings))
+            using (var store = new StudyStorage(root, "VERIFY", "debug", settings, space))
             {
                 order = store.Plan.trials;
                 var practice = store.BeginPractice();
@@ -68,7 +97,7 @@ namespace ColorGrain.Editor
                 }
             }
 
-            using (var store = new StudyStorage(root, "VERIFY", "debug", settings))
+            using (var store = new StudyStorage(root, "VERIFY", "debug", settings, space))
             {
                 Check(store.Plan.trials.Select(trial => (trial.colorId, trial.axisId))
                     .SequenceEqual(order.Select(trial => (trial.colorId, trial.axisId))), "Order survives restart");
@@ -84,11 +113,12 @@ namespace ColorGrain.Editor
                     "Exactly ten valid turning points advance once");
             }
 
-            using (var store = new StudyStorage(root, "VERIFY", "debug", settings))
+            using (var store = new StudyStorage(root, "VERIFY", "debug", settings, space))
                 Check(store.FirstUnfinished == 1 && store.GetOrBeginMain(1).t == 0f
                     && store.GetOrBeginMain(1).events.Count == 0 && store.PracticeComplete,
                     "Completed trial stays committed and next trial starts at the reference");
-            string[] csv = File.ReadAllLines(Path.Combine(root, "debug", "VERIFY", "direction_summary.csv"));
+            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch") : root;
+            string[] csv = File.ReadAllLines(Path.Combine(protocolRoot, "debug", "VERIFY", "direction_summary.csv"));
             Check(csv.Length == 2 && csv[1].EndsWith(",ok"), "Direction export has one completed trial");
         }
 
@@ -112,7 +142,8 @@ namespace ColorGrain.Editor
 
         private static void Accept(TrialCheckpoint trial)
         {
-            float target = trial.Side > 0 ? .061f : -.043f;
+            float target = trial.Side > 0 ? Mathf.Min(.061f, trial.trial.tMax * .5f)
+                : Mathf.Max(-.043f, trial.trial.tMin * .5f);
             trial.Move(target - trial.t);
             float t = trial.t;
             Check(trial.Respond(false, "verify", 1.25f, out _), "Response on the requested side");
