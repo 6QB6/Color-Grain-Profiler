@@ -24,7 +24,7 @@ namespace ColorGrain.Search
         [Tooltip("Reference color IDs 1-35. Leave empty for all 35.")]
         public int[] colorIds = new int[0];
         [Tooltip("Target offsets as multiples of the reference radius for the current color.")]
-        public float[] colorMultiples = { .3f, .5f, .75f, 1f, 1.5f };
+        public float[] colorMultiples = { .3f, .5f, .75f, 1f, 1.5f, 2f };
         [Tooltip("Non-target discs keep a fixed offset drawn from +/- this multiple.")]
         public float backgroundMultipleRange = .1f;
         [Tooltip("Radius used for every color when reference_radii.json is absent.")]
