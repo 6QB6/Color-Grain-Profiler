@@ -52,14 +52,14 @@ namespace ColorGrain.Editor
         private static void VerifyOklch(StudySettings settings)
         {
             StudyPlan plan = StudyProtocol.MakePlan("VERIFY", "debug", settings, AxisSpace.Oklch);
-            Check(plan.trials.Length == 185 && plan.SessionCount == 4 && plan.SessionLength(4) == 38,
+            Check(plan.trials.Length == 30 && plan.SessionCount == 3
+                && plan.trials.GroupBy(t => t.sessionId).All(g => g.Count() == 10),
                 "OKLCH session sizes");
-            foreach (var color in plan.trials.GroupBy(trial => trial.colorId))
-            {
-                bool neutral = color.First().referenceOklch.y == 0f;
-                Check(neutral ? color.Count() == 1 && color.First().axisName == "Lightness"
-                    : color.Select(trial => trial.axisId).Distinct().Count() == 6, "OKLCH axis coverage");
-            }
+            Check(plan.trials.Select(t => t.colorId).Distinct().Count() == 30
+                && plan.trials.All(t => t.axisName == "Hue" && t.referenceOklch.x == .6f
+                    && t.referenceOklch.y == .1f && t.oklchStep == new Vector3(0, 0, 10)
+                    && Mathf.Abs(t.tMax - Mathf.PI * .1f) < .000001f
+                    && Mathf.Abs(t.tMin + Mathf.PI * .1f) < .000001f), "Fixed hue circle");
             foreach (TrialSpec trial in plan.trials)
             {
                 Vector3 tangent = new Vector3(trial.oklchStep.z * trial.referenceOklch.y,
@@ -117,7 +117,7 @@ namespace ColorGrain.Editor
                 Check(store.FirstUnfinished == 1 && store.GetOrBeginMain(1).t == 0f
                     && store.GetOrBeginMain(1).events.Count == 0 && store.PracticeComplete,
                     "Completed trial stays committed and next trial starts at the reference");
-            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch") : root;
+            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch-hue") : root;
             string[] csv = File.ReadAllLines(Path.Combine(protocolRoot, "debug", "VERIFY", "direction_summary.csv"));
             Check(csv.Length == 2 && csv[1].EndsWith(",ok"), "Direction export has one completed trial");
         }

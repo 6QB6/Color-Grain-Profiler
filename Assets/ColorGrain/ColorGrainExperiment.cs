@@ -240,7 +240,7 @@ namespace ColorGrain
             }
         }
 
-        private string AxisSpaceLabel => axisSpace == AxisSpace.Oklch ? "OKLCH" : "RGB";
+        private string AxisSpaceLabel => axisSpace == AxisSpace.Oklch ? "OKLCH Hue" : "RGB";
 
         private void AxisSpaceScreen(float input, bool accept, bool recenter)
         {
@@ -258,7 +258,7 @@ namespace ColorGrain
                 stage = Stage.Participant;
                 return;
             }
-            string choices = axisSpace == AxisSpace.Rgb ? "[ RGB ]     OKLCH" : "RGB     [ OKLCH ]";
+            string choices = axisSpace == AxisSpace.Rgb ? "[ RGB ]     OKLCH Hue" : "RGB     [ OKLCH Hue ]";
             Present($"Select color axes\n\n{choices}\n\n←/→ or thumbstick to select\nEnter / {settings.confirmLabel} to confirm");
         }
 
@@ -416,6 +416,8 @@ namespace ColorGrain
             float deltaTime = Mathf.Min(Time.unscaledDeltaTime, .10f);
             trial.mosaicSeconds += deltaTime;
             float input = production ? stickValue : KeyboardAxis(true);
+            if (!production && trial.trial.axisSpace == AxisSpace.Oklch)
+                input *= .25f;
             trial.Move(input * settings.adjustmentPerSecond * deltaTime);
             float actualDistance = Vector3.Distance(eyeCamera.transform.position, panel.Transform.position);
 

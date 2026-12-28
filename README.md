@@ -6,9 +6,9 @@ This Unity project adapts the color perception experiment by Koenderink, van Doo
 
 1. Open `Assets/Scenes/ColorGrainExperiment.unity` in Unity **2022.3.62f3** and enter Play mode. `ColorGrainExperiment` is the only scene in the build list.
 2. For VR, check that the OpenXR runtime is active, the headset is tracked, and the controller profile supports thumbsticks and buttons. The project uses **URP 14.0.12**, **Linear Color Space**, **Input System 1.14.0**, **XR Management 4.5.1**, **OpenXR 1.14.3**, and **XR Interaction Toolkit 3.1.2**. The scene uses the Starter Assets `XR Origin (XR Rig)` and its tracking inputs. The scene disables rig locomotion, turning, teleportation, and interaction scripts.
-3. On the first screen, select **RGB** or **OKLCH** with ←/→ or the right thumbstick, then press Enter or the confirm button. Enter a participant ID of 1–24 characters. Start with a letter or digit, then use letters, digits, underscores, or hyphens. IDs are saved in uppercase. Select the same protocol and re-enter the same ID in the same data mode to resume.
+3. On the first screen, select **RGB** or **OKLCH Hue** with ←/→ or the right thumbstick, then press Enter or the confirm button. Enter a participant ID of 1–24 characters. Start with a letter or digit, then use letters, digits, underscores, or hyphens. IDs are saved in uppercase. Select the same protocol and re-enter the same ID in the same data mode to resume.
 4. After the instructions, face forward and align the panel using the high-contrast screen. Check the distance while holding that position. Confirm when the **thin black outline appears continuous in both eyes**. The panel stays fixed at that position. The researcher can configure viewing distance, input, mosaic settings, and color calibration status and notes in the `Color Grain Experiment` component.
-5. Practice adjusting and recording a response on both sides, then start the main study. Sessions contain up to 49 trials. At the end of a session, quit or start the next one. To resume an existing participant, use the settings from their original run. To collect data with different settings, use a new ID.
+5. Practice adjusting and recording a response on both sides, then start the main study. RGB has five sessions of 49 trials each. OKLCH Hue has three sessions of 10 trials each. At the end of a session, quit or start the next one. To resume an existing participant, use the settings from their original run. To collect data with different settings, use a new ID.
 
 ### Controls
 
@@ -34,15 +34,15 @@ In the Editor, the same trial flow runs with keyboard controls when headset trac
 | Stimulus | Adjustable central disk with a 5° diameter, fixed reference ring with a 10° outer diameter, and a 4 arcmin black outline. | Physical disk and ring diameters use `2d·tan(θ/2)`. The outline width is the radial difference between the disk edge and the angle 4 arcmin farther out. The geometry is independent of pixel size. |
 | Mosaic | Dynamic Voronoi mosaic sampled from a distribution of natural surface colors. | A replaceable palette of 16 approximate sRGB colors. The default grid is 30 × 18, and sites move by up to ±0.25 cell widths at 0.045 Hz. Thin, antialiased dark outlines follow the tile boundaries. Each tile blends between two palette colors at 0.035 Hz, with a seeded phase offset so tiles change at different times. The animation phase carries across main trials and excludes time spent in practice or alignment. |
 | Color coordinates | Comparison colors are adjusted and measured in sRGB-encoded RGB coordinates. | Reference colors, calculations, and logs use gamma-encoded sRGB [0,1]. In a Linear project, the CPU decodes IEC sRGB once and passes the values as vectors. The unlit shader writes linear output to the Unity/XR render target. Camera HDR, HDR output, post-processing, MSAA, and dynamic resolution are disabled. |
-| Measurement | Adjust in both directions and go past the NQD before recording five turning points per side. Reference colors and axes are randomized across five sessions. | Alternate between the positive and negative sides. Confirm with a physical button. The default stick speed is 0.10 sRGB units per second, with a dead zone of 0.20. One practice trial records one repetition per side. A participant-specific seed shuffles the main trials, which are split into five groups of 49. |
+| Measurement | Adjust in both directions and go past the NQD before recording five turning points per side. Reference colors and axes are randomized across five sessions. | Alternate between the positive and negative sides. Confirm with a physical button. The default stick speed is 0.10 sRGB units per second, with a dead zone of 0.20. One practice trial records one repetition per side. A participant-specific seed shuffles the RGB main trials, which are split into five groups of 49. |
 
 The reference colors are the 27 points of `{0.2, 0.5, 0.8}³` and the 8 points of `{0.35, 0.65}³`. The axes are `(1,0,0)`, `(0,1,0)`, `(0,0,1)`, `(1,1,1)`, `(1,1,-1)`, `(1,-1,1)`, and `(-1,1,1)`. With unit vector `u`, the comparison color follows `c(t) = c₀ + t·u`. The app limits the scalar `t` to the intersection of the ranges permitted by all three channels. The participant sees direction cues and progress.
 
 ### OKLCH extension
 
-The OKLCH protocol uses the same 35 sRGB reference colors. The 30 chromatic references use Hue, Chroma, Lightness, H+C, H+L, and C+L. Each of the 5 gray references uses Lightness. This gives 185 trials in four sessions of 49, 49, 49, and 38 trials.
+The Hue-only extension retains the original color IDs and hue angles of the 30 chromatic BCC sources. The five grays have no defined hue and are omitted. The ring and center both use L = 0.60 and C = 0.10, so their displayed sRGB values differ from the source colors. Only the center hue changes, by t / 0.10 radians in either direction up to a half turn. This circle stays inside sRGB. Practice uses the same settings. In Hue trials, the arrow keys and A/D use one quarter of the configured adjustment speed (about 14.32 degrees per second at the default setting). VR stick speed is unchanged. Each participant receives three sessions of 10 trials from one randomized order.
 
-At the reference, a hue change in radians contributes `C₀·ΔH` to local Oklab distance. A chroma or lightness change contributes `ΔC` or `ΔL`. For a combined axis, each selected component contributes `t/√2` at the reference. This matches the first-order distance contributions. The rendered color follows the resulting OKLCH trajectory and is converted to sRGB. Adjustment stops at the first detected displayable range boundary, or at the chroma or half-turn hue limit. See the conversion between polar OKLCH and Cartesian Oklab. [W3C CSS Color Module Level 4](https://www.w3.org/TR/css-color-4/#oklch)
+See the conversion between polar OKLCH and Cartesian Oklab. [W3C CSS Color Module Level 4](https://www.w3.org/TR/css-color-4/#oklch)
 
 Set **Mosaic Color Cycles Per Second** on the `Color Grain Experiment` component before opening a participant ID. Use `0` for fixed tile colors. The app records the color rate per run, so keep it consistent across sessions when collecting under the same conditions.
 
@@ -50,7 +50,7 @@ Set **Mosaic Color Cycles Per Second** on the `Color Grain Experiment` component
 
 The Unity Console prints the absolute data path. On Windows, the default is `%USERPROFILE%\AppData\LocalLow\DefaultCompany\ColorGrainProfiler\ColorGrainExperiment`. On other platforms, use `Application.persistentDataPath/ColorGrainExperiment`.
 
-RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch/study/<ID>/` or `oklch/debug/<ID>/`. In OKLCH plans, `referenceOklch` and `oklchStep` use component order `L, C, H` with hue in radians. Response events store both the comparison OKLCH values and the displayed sRGB values.
+RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch-hue/study/<ID>/` or `oklch-hue/debug/<ID>/`. In OKLCH plans, `referenceOklch` and `oklchStep` use component order `L, C, H` with hue in radians. Response events store both the comparison OKLCH values and the displayed sRGB values.
 
 | File in the participant directory | Contents |
 | --- | --- |
@@ -60,7 +60,7 @@ RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch/study/<
 | `trials/trial-NNN.0.json`, `trials/trial-NNN.1.json` | Alternating raw checkpoints for each trial. Use the file with the **highest `revision`** as the complete record. `events` includes the participant, session and trial IDs, reference color, axis and unit vector, side and repetition number, `t`, comparison color, UTC timestamp, gamut contact, and response validity. |
 | `practice/<runId>/` | Separate raw practice logs. Once practice is complete, relaunching with the same ID takes the participant to main-study setup. |
 | `direction_summary.csv` | Unity export for completed main trials with signed medians, radii, valid counts, and statuses. A median is blank if its side has fewer than five valid responses. The radius is blank when either median is unavailable. |
-| `direction_summary.json`, `ellipsoids.json` | The Python analysis writes these files to the same directory. Statuses identify incomplete data, gamut censoring, and fit failures. |
+| `direction_summary.json`, `ellipsoids.json` (multi-axis only) | The Python analysis writes these files to the same directory. Statuses identify incomplete data, gamut censoring, and fit failures. |
 
 The app saves checkpoints at valid turning points, gamut contacts, explicit missing responses, and pauses. Two alternating save slots and a per-participant write lock prevent duplicate counting of completed trials and confirmed responses on resume. After an abrupt exit, adjustments made since the last save are restored to the most recent checkpoint position.
 
@@ -71,7 +71,7 @@ python -m pip install numpy
 $root = "$env:USERPROFILE\AppData\LocalLow\DefaultCompany\ColorGrainProfiler\ColorGrainExperiment"
 python Analysis/fit_ellipsoids.py --participant-dir "$root\study\P001"
 python Analysis/fit_ellipsoids.py --participant-dir "$root\debug\CHECK01" --allow-debug
-python Analysis/fit_ellipsoids.py --participant-dir "$root\oklch\study\P001"
+python Analysis/fit_ellipsoids.py --participant-dir "$root\oklch-hue\study\P001"
 python Analysis/fit_ellipsoids.py --self-test
 ```
 
@@ -79,7 +79,7 @@ For each axis, the analysis calculates the signed medians `t_plus` and `t_minus`
 
 `sigma_srgb_squared` stores **Σ** in `(x-c₀)ᵀΣ⁻¹(x-c₀) ≤ 1`, in squared sRGB distance units. The columns of `eigenvectors_columns` correspond to `semiaxis_lengths_srgb` in descending length order. Each result includes counts of input axes, endpoints, and valid turning points, plus a fit status. Insufficient data and failed fits use `null` for the matrix and semiaxis lengths. The analysis preserves each participant's absolute scale. A full study with no censored responses yields **2,450 valid turning points, 245 radii, and 35 ellipsoids**.
 
-For OKLCH, the analysis builds 12 symmetric tangent endpoints from the six measured radii and fits the centered ellipsoid in Cartesian Oklab `(L, a, b)`. The matrix is `sigma_oklab_squared`. The tangent endpoints describe the local fit around the reference. The raw events contain the actual displayed colors along the adjustment paths. Gray references report their signed Lightness limits and radius in `lightness_interval`, with a null ellipsoid matrix. A full OKLCH study with no censored responses yields **1,850 valid turning points, 185 radii, 30 ellipsoids, and 5 Lightness intervals**.
+For OKLCH Hue (schema 3), a complete uncensored run yields **300 valid turning points and 30 Hue radii**. The analysis writes direction_summary.json with signed medians and symmetric radii in Oklab arc length and degrees (t_plus_degrees, t_minus_degrees, r_degrees). One axis cannot determine a 3D ellipsoid. Legacy six-axis plans in oklch/ remain readable by the analysis script and are separate from new runs.
 
 ## Verification
 

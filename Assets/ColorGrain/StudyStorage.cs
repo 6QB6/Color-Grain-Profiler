@@ -84,7 +84,7 @@ namespace ColorGrain
             if (mode != "study" && mode != "debug")
                 throw new ArgumentException("Unknown data mode.");
 
-            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch") : root;
+            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch-hue") : root;
             participantDirectory = Path.Combine(protocolRoot, mode, participant);
             Directory.CreateDirectory(participantDirectory);
             participantLock = new FileStream(Path.Combine(participantDirectory, "participant.lock"),
@@ -144,7 +144,7 @@ namespace ColorGrain
 
         public TrialCheckpoint BeginPractice()
         {
-            return NewCheckpoint(StudyProtocol.MakeTrial(new Vector3(.45f, .53f, .42f), 0, 4, Plan.axisSpace),
+            return NewCheckpoint(StudyProtocol.MakeTrial(new Vector3(.45f, .53f, .42f), 0, Plan.axisSpace == AxisSpace.Oklch ? 1 : 4, Plan.axisSpace),
                 "practice", 1);
         }
 

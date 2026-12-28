@@ -265,13 +265,14 @@ namespace ColorGrain
             var random = new StableRandom(seed);
             List<Vector3> colors = ReferenceColors();
             var trials = new List<TrialSpec>(colors.Count * Axes.Length);
+            int sessionSize = space == AxisSpace.Oklch ? OklchProtocol.TrialsPerSession : TrialsPerSession;
             int axisCount = space == AxisSpace.Oklch ? OklchProtocol.AxisCount : Axes.Length;
             for (int colorId = 0; colorId < colors.Count; colorId++)
             {
                 Vector3 color = colors[colorId];
                 for (int axisId = 1; axisId <= axisCount; axisId++)
                 {
-                    if (space == AxisSpace.Oklch && OklchProtocol.IsNeutral(color) && axisId != OklchProtocol.LightnessAxis)
+                    if (space == AxisSpace.Oklch && OklchProtocol.IsNeutral(color))
                         continue;
                     trials.Add(MakeTrial(color, colorId + 1, axisId, space));
                 }
@@ -285,14 +286,14 @@ namespace ColorGrain
             for (int i = 0; i < trials.Count; i++)
             {
                 trials[i].trialId = i + 1;
-                trials[i].sessionId = i / TrialsPerSession + 1;
+                trials[i].sessionId = i / sessionSize + 1;
             }
 
             return new StudyPlan
             {
-                schemaVersion = space == AxisSpace.Oklch ? 2 : SchemaVersion, axisSpace = space,
+                schemaVersion = space == AxisSpace.Oklch ? 3 : SchemaVersion, axisSpace = space,
                 participantId = participant, dataMode = mode, settings = settings,
-                orderingSeed = seed, mosaicSeed = StableSeed(participant + "/" + settings.mosaicSeedSalt) & 0x00ffffff,
+                trialsPerSession = sessionSize, orderingSeed = seed, mosaicSeed = StableSeed(participant + "/" + settings.mosaicSeedSalt) & 0x00ffffff,
                 createdUtc = UtcNow(), trials = trials.ToArray()
             };
         }

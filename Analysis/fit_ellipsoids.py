@@ -94,8 +94,16 @@ def oklch_to_srgb(lch):
                     1.055 * np.maximum(linear, 0) ** (1 / 2.4) - .055)
 
 
-def expected_pairs(oklch):
+def hue_center(color_id):
+    return np.array([.60, .10, srgb_to_oklch(COLORS[color_id - 1])[2]])
+
+
+def expected_pairs(oklch, hue_only=False):
     for color_id, (r, g, b) in enumerate(COLORS, 1):
+        if hue_only:
+            if not r == g == b:
+                yield color_id, 1
+            continue
         axes = (3,) if oklch and r == g == b else range(1, (len(OKLCH_AXES) if oklch else len(AXES)) + 1)
         for axis in axes:
             yield color_id, axis
@@ -113,21 +121,24 @@ def comparison_srgb(trial, t, oklch):
 def validate_plan(plan):
     space = plan.get("axisSpace", 0)
     oklch = space == 1
-    require(space in (0, 1) and plan["schemaVersion"] == (2 if oklch else 1)
+    hue_only = plan["schemaVersion"] == 3
+    size = 10 if hue_only else 49
+    require(space in (0, 1) and plan["schemaVersion"] in ((2, 3) if oklch else (1,))
             and plan["repeatsPerSide"] == REPEATS
-            and plan["trialsPerSession"] == 49, "Unsupported protocol.")
-    expected = set(expected_pairs(oklch))
+            and plan["trialsPerSession"] == size, "Unsupported protocol.")
+    expected = set(expected_pairs(oklch, hue_only))
     require(len(plan["trials"]) == len(expected), f"Plan must contain exactly {len(expected)} trials.")
     for index, trial in enumerate(plan["trials"]):
         color_id, axis_id = trial["colorId"], trial["axisId"]
         require((color_id, axis_id) in expected, "Repeated or unknown color/axis pair.")
         expected.remove((color_id, axis_id))
-        require(trial["trialId"] == index + 1 and trial["sessionId"] == index // 49 + 1,
+        require(trial["trialId"] == index + 1 and trial["sessionId"] == index // size + 1,
                 "Trial or session index does not match the persisted order.")
         reference = vector(trial["referenceSrgb"])
         axis = vector(trial["axis"])
         unit = vector(trial["unitAxis"])
-        require(np.allclose(reference, COLORS[color_id - 1], atol=2e-7, rtol=0)
+        target = oklch_to_srgb(hue_center(color_id)) if hue_only else COLORS[color_id - 1]
+        require(np.allclose(reference, target, atol=1e-6 if hue_only else 2e-7, rtol=0)
                 and trial.get("axisSpace", 0) == space
                 and np.array_equal(axis, (OKLCH_AXES if oklch else AXES)[axis_id - 1])
                 and np.allclose(unit, axis / np.linalg.norm(axis), atol=2e-7, rtol=0),
@@ -136,11 +147,14 @@ def validate_plan(plan):
             center = vector(trial["referenceOklch"])
             step = vector(trial["oklchStep"])
             require(trial["axisName"] == OKLCH_NAMES[axis_id - 1]
-                    and np.allclose(center, srgb_to_oklch(reference), atol=1e-6, rtol=0)
+                    and np.allclose(center, hue_center(color_id) if hue_only else srgb_to_oklch(reference), atol=1e-6, rtol=0)
                     and np.allclose([step[2] * center[1], step[1], step[0]], unit, atol=3e-7, rtol=0)
                     and (center[1] > 0 or step[2] == 0),
                     "Unexpected OKLCH center or tangent scaling.")
             require(trial["tMin"] < 0 < trial["tMax"], "Expected two-sided OKLCH adjustment.")
+            if hue_only:
+                require(np.allclose([trial["tMin"], trial["tMax"]], np.array([-1, 1]) * math.pi * .1,
+                                    atol=1e-6, rtol=0), "Expected a full hue circle.")
             for t in (trial["tMin"], trial["tMax"]):
                 rgb = comparison_srgb(trial, t, True)
                 require(np.all((rgb >= -1e-5) & (rgb <= 1 + 1e-5))
@@ -358,6 +372,20 @@ def analyze(folder, allow_debug=False):
         if checkpoint is None or checkpoint["stageIndex"] < 2 + 2 * REPEATS:
             seen_unfinished = True
         directions.append(summarize_trial(plan, trial, checkpoint))
+    if plan["schemaVersion"] == 3:
+        for item in directions:
+            factor = vector(item["oklch_step"])[2]
+            for key in ("t_plus", "t_minus", "r"):
+                value = item[key]
+                item[key + "_degrees"] = None if value is None else math.degrees(value * factor)
+        counts = dict(valid_turning_points=sum(d["n_plus"] + d["n_minus"] for d in directions),
+                      valid_direction_radii=sum(d["status"] == "ok" for d in directions),
+                      valid_ellipsoids=0)
+        write_json(folder / "direction_summary.json", {
+            "schema_version": 3, "participant_id": plan["participantId"], "data_mode": mode,
+            "axis_space": "OKLCH Hue", "direction_units": "Oklab arc length",
+            "ellipsoid_status": "not_applicable_single_axis", **counts, "directions": directions})
+        return counts
     ellipsoids = [fit_color(i, sorted((item for item in directions if item["color_id"] == i),
                                      key=lambda item: item["axis_id"]), oklch) for i in range(1, len(COLORS) + 1)]
     common = {
@@ -385,7 +413,43 @@ def analyze(folder, allow_debug=False):
     return counts
 
 
+def test_hue():
+    trials = []
+    with tempfile.TemporaryDirectory(prefix="hue-test-") as tmp:
+        folder = Path(tmp)
+        (folder / "trials").mkdir()
+        metadata = dict(participantId="HUE", dataMode="debug", repeatsPerSide=5)
+        for i, (color, axis) in enumerate(expected_pairs(True, True)):
+            center = hue_center(color)
+            step = np.array([0., 0., 10.])
+            direction = json_vector(AXES[0])
+            trial = dict(trialId=i+1, sessionId=i//10+1, colorId=color, axisId=axis,
+                         axisSpace=1, axisName="Hue", axis=direction, unitAxis=direction,
+                         referenceOklch=json_vector(center), referenceSrgb=json_vector(oklch_to_srgb(center)),
+                         oklchStep=json_vector(step), tMin=-math.pi/10, tMax=math.pi/10)
+            trials.append(trial)
+            events = []
+            for stage in range(12):
+                side = (-1)**stage
+                t = side * .02
+                events.append(dict(**trial, **metadata, stageIndex=stage, side=side, t=t,
+                                   valid=stage >= 2, repetition=stage//2, atGamutBoundary=False,
+                                   gamutBoundaryReached=False, comparisonOklch=json_vector(center+t*step),
+                                   comparisonSrgb=json_vector(comparison_srgb(trial, t, True)),
+                                   eventType="turning_point" if stage >= 2 else "preflight_confirmed"))
+            write_json(folder / "trials" / f"trial-{i+1:03d}.0.json",
+                       dict(**metadata, trial=trial, revision=12, stageIndex=12, events=events))
+        write_json(folder / "plan.json", dict(**metadata, trials=trials, trialsPerSession=10,
+                                              schemaVersion=3, axisSpace=1))
+        require(analyze(folder, True) == dict(valid_turning_points=300, valid_direction_radii=30,
+                                              valid_ellipsoids=0), "Hue counts")
+        results = read_json(folder / "direction_summary.json")["directions"]
+        np.testing.assert_allclose([d["r_degrees"] for d in results], math.degrees(.2))
+        print("PASS: 3 Hue sessions, 300 responses, 30 angular radii")
+
+
 def self_test():
+    test_hue()
     def synthetic_trial(index, color, axis):
         reference = np.asarray(COLORS[color - 1])
         vector_axis = np.asarray(AXES[axis - 1])
