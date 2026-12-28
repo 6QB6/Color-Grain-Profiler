@@ -55,11 +55,19 @@ namespace ColorGrain.Editor
             Check(plan.trials.Length == 30 && plan.SessionCount == 3
                 && plan.trials.GroupBy(t => t.sessionId).All(g => g.Count() == 10),
                 "OKLCH session sizes");
-            Check(plan.trials.Select(t => t.colorId).Distinct().Count() == 30
-                && plan.trials.All(t => t.axisName == "Hue" && t.referenceOklch.x == .6f
-                    && t.referenceOklch.y == .1f && t.oklchStep == new Vector3(0, 0, 10)
-                    && Mathf.Abs(t.tMax - Mathf.PI * .1f) < .000001f
-                    && Mathf.Abs(t.tMin + Mathf.PI * .1f) < .000001f), "Fixed hue circle");
+            var sources = StudyProtocol.ReferenceColors();
+            Check(plan.schemaVersion == 4 && plan.searchMultiplier == 1f && plan.searchGamutFraction == .95f
+                && plan.trials.Select(t => t.colorId).Distinct().Count() == 30
+                && plan.trials.All(t => t.axisName == "Hue" && t.referenceOklch.y > 0f
+                    && t.referenceSrgb.Equals(sources[t.colorId - 1])), "Original BCC hue references");
+            int usable = 0;
+            foreach (var t in plan.trials)
+                foreach (float m in new[] { .3f, .5f, .75f, 1f, 1.5f, 2f })
+                {
+                    if (.025f * m <= t.tMax * plan.searchGamutFraction) usable++;
+                    if (.025f * m <= -t.tMin * plan.searchGamutFraction) usable++;
+                }
+            Check(usable == 333, "Pilot search combinations inside the 95% limit");
             foreach (TrialSpec trial in plan.trials)
             {
                 Vector3 tangent = new Vector3(trial.oklchStep.z * trial.referenceOklch.y,
@@ -117,7 +125,16 @@ namespace ColorGrain.Editor
                 Check(store.FirstUnfinished == 1 && store.GetOrBeginMain(1).t == 0f
                     && store.GetOrBeginMain(1).events.Count == 0 && store.PracticeComplete,
                     "Completed trial stays committed and next trial starts at the reference");
-            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch-hue") : root;
+            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch-bcc-hue") : root;
+            if (space == AxisSpace.Oklch)
+            {
+                string path = Path.Combine(protocolRoot, "debug", "VERIFY", "reference_radii.json");
+                string[] slots = File.ReadAllText(path).Trim('[', ']').Split(',');
+                Check(slots.Length == 35 && slots.Count(v => v == "0") == 5
+                    && slots.Count(v => v == "null") == 29
+                    && float.Parse(slots[order[0].colorId - 1], System.Globalization.CultureInfo.InvariantCulture) > 0f,
+                    "One measured radius, five neutral placeholders, 29 pending colors");
+            }
             string[] csv = File.ReadAllLines(Path.Combine(protocolRoot, "debug", "VERIFY", "direction_summary.csv"));
             Check(csv.Length == 2 && csv[1].EndsWith(",ok"), "Direction export has one completed trial");
         }

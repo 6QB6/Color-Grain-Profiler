@@ -40,7 +40,9 @@ The reference colors are the 27 points of `{0.2, 0.5, 0.8}³` and the 8 points o
 
 ### OKLCH extension
 
-The Hue-only extension retains the original color IDs and hue angles of the 30 chromatic BCC sources. The five grays have no defined hue and are omitted. The ring and center both use L = 0.60 and C = 0.10, so their displayed sRGB values differ from the source colors. Only the center hue changes, by t / 0.10 radians in either direction up to a half turn. This circle stays inside sRGB. Practice uses the same settings. In Hue trials, the arrow keys and A/D use one quarter of the configured adjustment speed (about 14.32 degrees per second at the default setting). VR stick speed is unchanged. Each participant receives three sessions of 10 trials from one randomized order.
+The profiler measures one participant at a time. It keeps the original BCC color IDs and sRGB references. The five neutral colors have no defined hue. Each of the other 30 colors appears once in three randomized sessions of ten. Each trial starts at the reference. Only the center hue changes, by t / C radians, keeping that reference's own lightness and chroma constant. Adjustment ends at the first sRGB gamut boundary or half turn. A missing side remains censored. Keyboard arrows and A/D use one quarter of the configured speed in Oklab arc length. Angular speed therefore varies with chroma.
+
+The search multiplier m = 1 applies to the measured radius after profiling. It does not set a response target or limit manual adjustment. For a search stimulus use h + sign * m * R(c) / C in radians. The analysis flags each sign separately at 95% of the available range. Use the opposite sign if needed and omit the stimulus if neither fits. Preserve the measured radius. Inspect ID 7 separately due to its narrow gamut. The pilot value 0.025 is only for checking the search design. The 10-minute gaze task is separate from this profiler.
 
 See the conversion between polar OKLCH and Cartesian Oklab. [W3C CSS Color Module Level 4](https://www.w3.org/TR/css-color-4/#oklch)
 
@@ -50,7 +52,7 @@ Set **Mosaic Color Cycles Per Second** on the `Color Grain Experiment` component
 
 The Unity Console prints the absolute data path. On Windows, the default is `%USERPROFILE%\AppData\LocalLow\DefaultCompany\ColorGrainProfiler\ColorGrainExperiment`. On other platforms, use `Application.persistentDataPath/ColorGrainExperiment`.
 
-RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch-hue/study/<ID>/` or `oklch-hue/debug/<ID>/`. In OKLCH plans, `referenceOklch` and `oklchStep` use component order `L, C, H` with hue in radians. Response events store both the comparison OKLCH values and the displayed sRGB values.
+RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch-bcc-hue/study/<ID>/` or `oklch-bcc-hue/debug/<ID>/`. In OKLCH plans, `referenceOklch` and `oklchStep` use component order `L, C, H` with hue in radians. Response events store both the comparison OKLCH values and the displayed sRGB values.
 
 | File in the participant directory | Contents |
 | --- | --- |
@@ -59,6 +61,7 @@ RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch-hue/stu
 | `alignments/*.json` | Target distance, measured center-eye position and panel pose, panel-normal and gaze offsets, estimated thickness in pixels of the 4 arcmin outline, and visibility confirmation. |
 | `trials/trial-NNN.0.json`, `trials/trial-NNN.1.json` | Alternating raw checkpoints for each trial. Use the file with the **highest `revision`** as the complete record. `events` includes the participant, session and trial IDs, reference color, axis and unit vector, side and repetition number, `t`, comparison color, UTC timestamp, gamut contact, and response validity. |
 | `practice/<runId>/` | Separate raw practice logs. Once practice is complete, relaunching with the same ID takes the participant to main-study setup. |
+| `reference_radii.json` (schema 4) | Participant array of 35 absolute Oklab arc lengths, indexed by color ID minus one. IDs 1, 14, 27, 28 and 35 are zero. Pending and censored colors are null. Unity updates this after completed trials. Python regenerates it and adds search.delta_h_radians, plus_allowed and minus_allowed to direction_summary.json for measured colors. |
 | `direction_summary.csv` | Unity export for completed main trials with signed medians, radii, valid counts, and statuses. A median is blank if its side has fewer than five valid responses. The radius is blank when either median is unavailable. |
 | `direction_summary.json`, `ellipsoids.json` (multi-axis only) | The Python analysis writes these files to the same directory. Statuses identify incomplete data, gamut censoring, and fit failures. |
 
@@ -71,7 +74,7 @@ python -m pip install numpy
 $root = "$env:USERPROFILE\AppData\LocalLow\DefaultCompany\ColorGrainProfiler\ColorGrainExperiment"
 python Analysis/fit_ellipsoids.py --participant-dir "$root\study\P001"
 python Analysis/fit_ellipsoids.py --participant-dir "$root\debug\CHECK01" --allow-debug
-python Analysis/fit_ellipsoids.py --participant-dir "$root\oklch-hue\study\P001"
+python Analysis/fit_ellipsoids.py --participant-dir "$root\oklch-bcc-hue\study\P001"
 python Analysis/fit_ellipsoids.py --self-test
 ```
 
@@ -79,7 +82,7 @@ For each axis, the analysis calculates the signed medians `t_plus` and `t_minus`
 
 `sigma_srgb_squared` stores **Σ** in `(x-c₀)ᵀΣ⁻¹(x-c₀) ≤ 1`, in squared sRGB distance units. The columns of `eigenvectors_columns` correspond to `semiaxis_lengths_srgb` in descending length order. Each result includes counts of input axes, endpoints, and valid turning points, plus a fit status. Insufficient data and failed fits use `null` for the matrix and semiaxis lengths. The analysis preserves each participant's absolute scale. A full study with no censored responses yields **2,450 valid turning points, 245 radii, and 35 ellipsoids**.
 
-For OKLCH Hue (schema 3), a complete uncensored run yields **300 valid turning points and 30 Hue radii**. The analysis writes direction_summary.json with signed medians and symmetric radii in Oklab arc length and degrees (t_plus_degrees, t_minus_degrees, r_degrees). One axis cannot determine a 3D ellipsoid. Legacy six-axis plans in oklch/ remain readable by the analysis script and are separate from new runs.
+For OKLCH Hue (schema 4), a complete uncensored run yields **300 valid turning points and 30 Hue radii**. The analysis writes direction_summary.json with signed medians and symmetric radii in Oklab arc length and degrees (t_plus_degrees, t_minus_degrees, r_degrees). One axis cannot determine a 3D ellipsoid. Legacy fixed-circle plans in oklch-hue/ and six-axis plans in oklch/ remain readable by the analysis script and are separate from new runs.
 
 ## Verification
 

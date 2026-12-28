@@ -5,8 +5,8 @@ namespace ColorGrain
 {
     internal static class OklchProtocol
     {
-        public const float Lightness = .60f;
-        public const float Chroma = .10f;
+        public const float SearchMultiplier = 1f;
+        public const float SearchGamutFraction = .95f;
         public const int TrialsPerSession = 10;
         public const int AxisCount = 1;
 
@@ -18,12 +18,12 @@ namespace ColorGrain
                 throw new ArgumentException("Hue requires a chromatic source and axis 1.");
 
             // Retain the source hue. Signed t is arc length on the fixed Oklab circle.
-            var center = new Vector3(Lightness, Chroma, FromSrgb(rgb).z);
-            var step = new Vector3(0f, 0f, 1f / Chroma);
+            var center = FromSrgb(rgb);
+            var step = new Vector3(0f, 0f, 1f / center.y);
             return new TrialSpec
             {
                 axisSpace = AxisSpace.Oklch, axisName = "Hue",
-                colorId = colorId, axisId = axisId, referenceSrgb = ToSrgb(center),
+                colorId = colorId, axisId = axisId, referenceSrgb = rgb,
                 referenceOklch = center, oklchStep = step, axis = Vector3.right, unitAxis = Vector3.right,
                 tMin = -FindLimit(center, -step), tMax = FindLimit(center, step)
             };

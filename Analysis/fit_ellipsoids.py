@@ -121,9 +121,13 @@ def comparison_srgb(trial, t, oklch):
 def validate_plan(plan):
     space = plan.get("axisSpace", 0)
     oklch = space == 1
-    hue_only = plan["schemaVersion"] == 3
+    bcc = plan["schemaVersion"] == 4
+    hue_only = bcc or plan["schemaVersion"] == 3
+    if bcc:
+        require(plan.get("searchMultiplier") == 1 and plan.get("searchGamutFraction") == .95,
+                "Unexpected pilot search settings.")
     size = 10 if hue_only else 49
-    require(space in (0, 1) and plan["schemaVersion"] in ((2, 3) if oklch else (1,))
+    require(space in (0, 1) and plan["schemaVersion"] in ((2, 3, 4) if oklch else (1,))
             and plan["repeatsPerSide"] == REPEATS
             and plan["trialsPerSession"] == size, "Unsupported protocol.")
     expected = set(expected_pairs(oklch, hue_only))
@@ -137,7 +141,7 @@ def validate_plan(plan):
         reference = vector(trial["referenceSrgb"])
         axis = vector(trial["axis"])
         unit = vector(trial["unitAxis"])
-        target = oklch_to_srgb(hue_center(color_id)) if hue_only else COLORS[color_id - 1]
+        target = oklch_to_srgb(hue_center(color_id)) if hue_only and not bcc else COLORS[color_id - 1]
         require(np.allclose(reference, target, atol=1e-6 if hue_only else 2e-7, rtol=0)
                 and trial.get("axisSpace", 0) == space
                 and np.array_equal(axis, (OKLCH_AXES if oklch else AXES)[axis_id - 1])
@@ -147,12 +151,16 @@ def validate_plan(plan):
             center = vector(trial["referenceOklch"])
             step = vector(trial["oklchStep"])
             require(trial["axisName"] == OKLCH_NAMES[axis_id - 1]
-                    and np.allclose(center, hue_center(color_id) if hue_only else srgb_to_oklch(reference), atol=1e-6, rtol=0)
+                    and np.allclose(center, hue_center(color_id) if hue_only and not bcc else srgb_to_oklch(reference), atol=1e-6, rtol=0)
                     and np.allclose([step[2] * center[1], step[1], step[0]], unit, atol=3e-7, rtol=0)
                     and (center[1] > 0 or step[2] == 0),
                     "Unexpected OKLCH center or tangent scaling.")
             require(trial["tMin"] < 0 < trial["tMax"], "Expected two-sided OKLCH adjustment.")
-            if hue_only:
+            if bcc:
+                require(np.allclose([trial["tMin"], trial["tMax"]],
+                                    [hue_limit(center, side) for side in (-1, 1)], atol=1e-5, rtol=0),
+                        "Unexpected BCC hue limits.")
+            if hue_only and not bcc:
                 require(np.allclose([trial["tMin"], trial["tMax"]], np.array([-1, 1]) * math.pi * .1,
                                     atol=1e-6, rtol=0), "Expected a full hue circle.")
             for t in (trial["tMin"], trial["tMax"]):
@@ -372,17 +380,33 @@ def analyze(folder, allow_debug=False):
         if checkpoint is None or checkpoint["stageIndex"] < 2 + 2 * REPEATS:
             seen_unfinished = True
         directions.append(summarize_trial(plan, trial, checkpoint))
-    if plan["schemaVersion"] == 3:
-        for item in directions:
+    if plan["schemaVersion"] in (3, 4):
+        bcc = plan["schemaVersion"] == 4
+        radii = [0 if r == g == b else None for r, g, b in COLORS]
+        for item, trial in zip(directions, plan["trials"]):
             factor = vector(item["oklch_step"])[2]
             for key in ("t_plus", "t_minus", "r"):
                 value = item[key]
                 item[key + "_degrees"] = None if value is None else math.degrees(value * factor)
+            if bcc:
+                radius = item["r"]
+                radii[item["color_id"] - 1] = radius
+                item["search"] = None
+                if radius is not None:
+                    distance = plan["searchMultiplier"] * radius
+                    margin = plan["searchGamutFraction"]
+                    item["search"] = dict(delta_h_radians=distance * factor,
+                                          plus_allowed=distance <= margin * trial["tMax"],
+                                          minus_allowed=distance <= -margin * trial["tMin"])
+        if bcc:
+            write_json(folder / "reference_radii.json", radii)
         counts = dict(valid_turning_points=sum(d["n_plus"] + d["n_minus"] for d in directions),
                       valid_direction_radii=sum(d["status"] == "ok" for d in directions),
                       valid_ellipsoids=0)
         write_json(folder / "direction_summary.json", {
-            "schema_version": 3, "participant_id": plan["participantId"], "data_mode": mode,
+            "schema_version": plan["schemaVersion"], "participant_id": plan["participantId"], "data_mode": mode,
+            **({"search_multiplier": plan["searchMultiplier"], "search_gamut_fraction": plan["searchGamutFraction"]}
+               if bcc else {}),
             "axis_space": "OKLCH Hue", "direction_units": "Oklab arc length",
             "ellipsoid_status": "not_applicable_single_axis", **counts, "directions": directions})
         return counts
@@ -413,25 +437,46 @@ def analyze(folder, allow_debug=False):
     return counts
 
 
-def test_hue():
+def hue_limit(center, side):
+    def inside(t):
+        rgb = oklch_to_srgb(center + [0, 0, side * t / center[1]])
+        return bool(np.all((rgb >= 0) & (rgb <= 1)))
+    limit = math.pi * center[1]
+    low = 0.
+    for high in np.linspace(0, limit, math.ceil(limit / .0005) + 1)[1:]:
+        if inside(high):
+            low = high
+            continue
+        for _ in range(24):
+            mid = (low + high) / 2
+            if inside(mid):
+                low = mid
+            else:
+                high = mid
+        break
+    return side * low
+
+
+def test_hue(version=3):
     trials = []
     with tempfile.TemporaryDirectory(prefix="hue-test-") as tmp:
         folder = Path(tmp)
         (folder / "trials").mkdir()
         metadata = dict(participantId="HUE", dataMode="debug", repeatsPerSide=5)
         for i, (color, axis) in enumerate(expected_pairs(True, True)):
-            center = hue_center(color)
-            step = np.array([0., 0., 10.])
+            center = hue_center(color) if version == 3 else srgb_to_oklch(COLORS[color-1])
+            step = np.array([0., 0., 1 / center[1]])
+            lo, hi = (hue_limit(center, sign) for sign in (-1, 1))
             direction = json_vector(AXES[0])
             trial = dict(trialId=i+1, sessionId=i//10+1, colorId=color, axisId=axis,
                          axisSpace=1, axisName="Hue", axis=direction, unitAxis=direction,
                          referenceOklch=json_vector(center), referenceSrgb=json_vector(oklch_to_srgb(center)),
-                         oklchStep=json_vector(step), tMin=-math.pi/10, tMax=math.pi/10)
+                         oklchStep=json_vector(step), tMin=lo, tMax=hi)
             trials.append(trial)
             events = []
             for stage in range(12):
                 side = (-1)**stage
-                t = side * .02
+                t = side * min(.02, .8 * min(-lo, hi))
                 events.append(dict(**trial, **metadata, stageIndex=stage, side=side, t=t,
                                    valid=stage >= 2, repetition=stage//2, atGamutBoundary=False,
                                    gamutBoundaryReached=False, comparisonOklch=json_vector(center+t*step),
@@ -440,16 +485,27 @@ def test_hue():
             write_json(folder / "trials" / f"trial-{i+1:03d}.0.json",
                        dict(**metadata, trial=trial, revision=12, stageIndex=12, events=events))
         write_json(folder / "plan.json", dict(**metadata, trials=trials, trialsPerSession=10,
-                                              schemaVersion=3, axisSpace=1))
+                                              schemaVersion=version, axisSpace=1, searchMultiplier=1, searchGamutFraction=.95))
         require(analyze(folder, True) == dict(valid_turning_points=300, valid_direction_radii=30,
                                               valid_ellipsoids=0), "Hue counts")
         results = read_json(folder / "direction_summary.json")["directions"]
-        np.testing.assert_allclose([d["r_degrees"] for d in results], math.degrees(.2))
+        expected = [min(.02, .8 * min(-t["tMin"], t["tMax"])) for t in trials]
+        np.testing.assert_allclose([d["r_degrees"] for d in results],
+                                   [math.degrees(r * vector(t["oklchStep"])[2]) for r, t in zip(expected, trials)])
+        if version == 4:
+            combinations = sum(.025 * m <= .95 * abs(t[key]) for t in trials
+                               for key in ("tMin", "tMax") for m in (.3, .5, .75, 1, 1.5, 2))
+            require(combinations == 333, "Pilot search gamut count")
+            radii = read_json(folder / "reference_radii.json")
+            assert len(radii) == 35 and radii.count(0) == 5
+            np.testing.assert_allclose([radii[t["colorId"]-1] for t in trials], expected)
+            assert all(d["search"]["plus_allowed"] and d["search"]["minus_allowed"] for d in results)
         print("PASS: 3 Hue sessions, 300 responses, 30 angular radii")
 
 
 def self_test():
     test_hue()
+    test_hue(4)
     def synthetic_trial(index, color, axis):
         reference = np.asarray(COLORS[color - 1])
         vector_axis = np.asarray(AXES[axis - 1])

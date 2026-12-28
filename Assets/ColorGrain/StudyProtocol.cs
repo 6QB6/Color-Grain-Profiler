@@ -87,6 +87,8 @@ namespace ColorGrain
     public sealed class StudyPlan
     {
         public int schemaVersion = StudyProtocol.SchemaVersion;
+        public float searchMultiplier;
+        public float searchGamutFraction;
         public AxisSpace axisSpace;
         public string participantId;
         public string dataMode;
@@ -291,7 +293,9 @@ namespace ColorGrain
 
             return new StudyPlan
             {
-                schemaVersion = space == AxisSpace.Oklch ? 3 : SchemaVersion, axisSpace = space,
+                schemaVersion = space == AxisSpace.Oklch ? 4 : SchemaVersion, axisSpace = space,
+                searchMultiplier = space == AxisSpace.Oklch ? OklchProtocol.SearchMultiplier : 0f,
+                searchGamutFraction = space == AxisSpace.Oklch ? OklchProtocol.SearchGamutFraction : 0f,
                 participantId = participant, dataMode = mode, settings = settings,
                 trialsPerSession = sessionSize, orderingSeed = seed, mosaicSeed = StableSeed(participant + "/" + settings.mosaicSeedSalt) & 0x00ffffff,
                 createdUtc = UtcNow(), trials = trials.ToArray()
