@@ -168,7 +168,9 @@ namespace ColorGrain.Search
             frames = Open("frames.csv", "frame,unix_ms,unity_s,delta_ms,stage,step,phase,task_s,block,color_id,"
                 + "transition,base_r,base_g,base_b,radius,active_targets,clamped,array_visibility,"
                 + "head_x,head_y,head_z,head_qx,head_qy,head_qz,head_qw,eye_to_panel_m");
-            targets = Open("targets_state.csv", "frame,phase,target_id,weight");
+            // level is what the target shows in this frame: the signed multiple of its disc for a
+            // color target and the fractional diameter increase for a size target.
+            targets = Open("targets_state.csv", "frame,phase,target_id,weight,level");
             gaze = Open("gaze_rt.csv", "frame,unix_ms,device_ms,worn,origin_head_x,origin_head_y,origin_head_z,"
                 + "dir_head_x,dir_head_y,dir_head_z,on_panel,panel_x_deg,panel_y_deg");
             // One row per found-it press. input_unity_s is the Input System's time stamp of the device
@@ -256,7 +258,8 @@ namespace ColorGrain.Search
             {
                 line.Length = 0;
                 line.Append(frame).Append(',').Append(phase).Append(',').Append(evaluator.ActiveTargets[i]).Append(',');
-                Number(evaluator.ActiveWeights[i], "F5").Append('\n');
+                Number(evaluator.ActiveWeights[i], "F5").Append(',');
+                Number(evaluator.ActiveLevels[i], "F5").Append('\n');
                 Flush(targets);
             }
         }

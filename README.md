@@ -115,27 +115,61 @@ The participant looks at each target found and pulls a controller trigger once, 
 | Geometry | Disc positions use `d·tan(θ)` per axis from the aligned eye position. Disc shape is corrected for oblique viewing so that each disc subtends its nominal angle to within 1% anywhere on the panel. |
 | Colors | Gamma-encoded sRGB, decoded once on the CPU as on the Profiler panel. Every disc shows the Profiler's comparison color at `t = m·R(c)` on the selected axis, where `c` is the current reference color, `R(c)` the reference radius for that color and `m` a signed multiple. On an OKLCH axis this is the sRGB color of `LCH(c) + m·R(c)·step`, with `R(c)` in local Oklab distance. On the Hue axis lightness and chroma stay fixed and the hue angle changes by `m·R(c)/C` radians. On an RGB axis the color is `c + m·R(c)·u` with `R(c)` in sRGB units. |
 | Non-target discs | Each disc keeps a fixed multiple drawn from ±0.1, so the array is never perfectly uniform. |
-| Color targets | Multiples of 0.3, 0.5, 0.75, 1.0, 1.5 and 2.0 with both signs (`Search → Color Multiples`). With the default OKLCH radius of 0.025 the largest target is 0.05 in Oklab distance. A color shows every multiple once before one repeats: its first six color targets use all six multiples with alternating signs, and the next six use the other side. A target fades in over 1 s, holds for 8 s and fades out over 1 s (smoothstep). A new target starts every 1.6 to 2.4 s, so four to seven are on screen. |
-| Size targets | About 12% of targets grow in diameter by 6, 10 or 15% instead of changing color. They measure the perceptual span that does not depend on color. They are spread evenly over the task, one in every stretch of about eight targets. |
+| Color targets | Ramp targets by default (`Search → Target Profile`). The offset of the target disc grows at a constant rate, on the positive or the negative side, until it is 2.0 times the reference radius from the reference color (`Ramp Max Multiple`). A ramp from zero to 2.0 takes 4 s or 8 s (`Ramp Seconds`), which is 0.5 or 0.25 multiples per second. The target holds its peak for about 2 s (`Ramp Hold Seconds`) and returns over 1 s (smoothstep). With the default OKLCH radius of 0.025 the peak is 0.05 in Oklab distance. Consecutive targets use the two durations in random order, and within a color the two sides alternate for each duration. A new target starts every 1.6 to 2.4 s, so four or five are on screen most of the time. See [Target time course](#target-time-course) for the details and for the earlier step targets. |
+| Size targets | About 12% of targets grow in diameter instead of changing color, with the same time course as a color target: a ramp to +15% (`Ramp Size Increment`). They measure the perceptual span that does not depend on color. They are spread evenly over the task, one in every stretch of about eight targets. Set `Size Target Fraction` to 0 to leave them out. |
 | Reference colors | The 30 chromatic colors on the default Hue axis, one block of 20 s each. Gray references have no hue or chroma direction and are left out, as in the Profiler's OKLCH plan. The Lightness axis and the RGB axes use all 35 colors in blocks of 600 / 35 ≈ 17.1 s. The base color moves to the next one over the last second of a block. During that second each disc blends in sRGB from its color in this block to its color in the next. The order is a random walk with steps of at most 0.6 sRGB units. |
 | Break | One planned break on the block boundary nearest 300 s. No target is on screen at the break and the task clock stops during it. |
 | Start and resume | The array fades in from the alignment screen over 1 s. The task clock starts, or resumes, when the fade is complete. `frames.csv` records this as `array_visibility`. |
 | Target placement | At least 6° from targets that are still on screen, never on a disc that changed in the last 6 s, and balanced over a 3 × 2 partition of the panel. |
 
-Offsets that would exceed 95% of the gamut limit for a color, or for the neighbor it fades into, are dropped and listed under `exclusions` in the plan. The same multiple on the other side then takes its place, so the color still shows that magnitude. The reference radius is never reduced to fit the gamut.
+### Target time course
 
-On the Hue axis with the default radius, 333 of the 360 combinations of color, multiple and side fit. Eight reference colors near the gamut boundary lose larger multiples. The largest multiples they can show on the positive and negative side are:
+`Search → Target Profile` selects how a target changes. Use one choice for every participant of a study.
 
-| Color ID | sRGB | + | − |
-| --- | --- | --- | --- |
-| 2 | (0.2, 0.2, 0.5) | 2.0 | 1.5 |
-| 3 | (0.2, 0.2, 0.8) | 2.0 | 1.0 |
-| 4 | (0.2, 0.5, 0.2) | 0.75 | 1.5 |
-| 6 | (0.2, 0.5, 0.8) | 2.0 | 0.75 |
-| 7 | (0.2, 0.8, 0.2) | 0.3 | 0.75 |
-| 8 | (0.2, 0.8, 0.5) | 0.5 | 2.0 |
-| 16 | (0.5, 0.8, 0.2) | 2.0 | 0.75 |
-| 19 | (0.8, 0.2, 0.2) | 1.0 | 2.0 |
+- **Ramp** (default). A target starts at its disc's own offset and moves away from the reference color at a constant rate of `Ramp Max Multiple / Ramp Seconds` until it reaches its peak. It holds the peak and returns over `Fade Out Seconds`. A target lives for `Ramp Seconds + Ramp Hold Seconds + Fade Out Seconds`, which is 7 s or 11 s by default, whatever its peak. A disc starts up to 0.1 multiples away from zero, so a ramp reaches 2.0 up to 5% sooner or later than its nominal duration and holds for 1.6 to 2.4 s. Size targets grow linearly to `Ramp Size Increment`. Practice uses the same ramps. The instruction adds that colors change gradually and that the participant should not wait until sure.
+- **Step**. The earlier design. A target fades in over 1 s (`Fade In Seconds`, smoothstep) to one of the `Color Multiples` (0.3, 0.5, 0.75, 1.0, 1.5 and 2.0 with both signs), holds for 8 s (`Hold Seconds`) and fades out over 1 s. A color shows every multiple once before one repeats: its first six color targets use all six multiples with alternating signs, and the next six use the other side. Size targets grow by one of the `Size Increments` (6, 10 or 15%), and practice uses the `Practice Multiples` (1.5 and 2.5). Four to six targets are on screen.
+
+The settings of one profile do not change the schedules of the other. Step schedules are the same as before the ramp profile was added.
+
+`plan.json` lists the time course of every target: `riseSeconds`, `holdSeconds`, `fallSeconds`, and `rampSeconds` (the nominal duration, zero for a step target). `targets_state.csv` lists what every target shows in every frame (`level`). On a display with 8 bits per channel, 1,423 ramps to 2.0 on the default Hue axis went through 32 to 118 display steps (56 on average), so one display step is at most about 0.06 multiples.
+
+#### Gamut limits
+
+The reference radius is never reduced to fit the gamut. Every offset stays within 95% of the gamut limit (`Gamut Fraction`) of the current color and of the neighbor a target fades into.
+
+- **Ramp**: a ramp stops at the limit, rounded down to a thousandth of a multiple, and holds there for the rest of its life. It rises at the same rate as every other ramp of its duration. A side that cannot reach `Ramp Min Peak Multiple` (0.75) gets no targets and is listed under `exclusions` in the plan, and its targets go to the other side. If neither side of a color reaches it, the plan fails its verification and the task does not start. On the Hue axis that happens for color 7 from 0.79 upwards. Of the two sides the one that can rise further at that moment goes first, so a neighbor with a tighter limit shortens as few ramps as possible.
+- **Step**: an offset beyond the limit is dropped and listed under `exclusions`. The same multiple on the other side then takes its place, so the color still shows that magnitude.
+
+On the Hue axis with the default radius, 22 of the 30 colors reach 2.0 on both sides. The other eight lie near the gamut boundary:
+
+| Color ID | sRGB | Ramp peak + | Ramp peak − | Largest step multiple + | − |
+| --- | --- | --- | --- | --- | --- |
+| 2 | (0.2, 0.2, 0.5) | 2.0 | 1.856 | 2.0 | 1.5 |
+| 3 | (0.2, 0.2, 0.8) | 2.0 | 1.369 | 2.0 | 1.0 |
+| 4 | (0.2, 0.5, 0.2) | 0.927 | 1.584 | 0.75 | 1.5 |
+| 6 | (0.2, 0.5, 0.8) | 2.0 | 0.888 | 2.0 | 0.75 |
+| 7 | (0.2, 0.8, 0.2) | none (0.453) | 0.786 | 0.3 | 0.75 |
+| 8 | (0.2, 0.8, 0.5) | none (0.56) | 2.0 | 0.5 | 2.0 |
+| 16 | (0.5, 0.8, 0.2) | 2.0 | 0.896 | 2.0 | 0.75 |
+| 19 | (0.8, 0.2, 0.2) | 1.323 | 2.0 | 1.0 | 2.0 |
+
+Colors 7 and 8 therefore have ramp targets on the negative side only. With step targets 333 of the 360 combinations of color, multiple and side fit.
+
+#### Counts from actual schedules
+
+Sixty default schedules (30 participant IDs, two runs each) were generated outside Unity. All passed the plan verification.
+
+| | Ramp (default) | Step |
+| --- | --- | --- |
+| Targets in the main task | 290 (286 to 294) | 290 (286 to 296) |
+| Color targets | 256 (252 to 259) | 256 (252 to 261) |
+| Color targets per color | 8.5 (5 to 10), about half with each ramp duration (2 to 6) | 8.5 (6 to 11) |
+| Targets on screen | 4.5 on average, four or five for 89% of the time, two to seven at the extremes | 5.0 on average, four to six |
+| Color targets on screen during a change of the base color | 48% | 53% |
+| Color targets still rising during such a change | 30% | 9% |
+| Color ramps that reach 2.0 | 81% (4% stop between 1.5 and 2.0, 4% between 1.0 and 1.5, 11% below 1.0) | not applicable |
+
+Without size targets the ramp profile gives 289 color targets, 9.6 per color (5 to 12).
 
 Both default radii are placeholders until pilot data exist.
 
@@ -167,7 +201,7 @@ The background and the response setting do not change the schedule: the same par
 1. Participant ID and panel alignment. Alignment shows the discs in light gray on a dark panel.
 2. Gaze validation: nine dots (±16° × ±10°), 1.5 s each, with fades. With a real-time gaze source the mean error is shown and the researcher decides whether to continue or repeat.
 3. Head synchronization: the participant nods and shakes the head for 5 s, which gives a signal for aligning the Neon IMU with the headset pose afterwards.
-4. Practice: 60 s with easy targets (multiples of 1.5 and 2.5) on four colors that can show them on both sides.
+4. Practice: 60 s on four colors that can show the targets on both sides. Ramp targets are the same as in the main task. Step targets use easy multiples of 1.5 and 2.5.
 5. Main task: 600 s with the planned break.
 6. Validation and head synchronization again.
 
@@ -180,7 +214,8 @@ Set these on the `Color Grain Search` component before opening a participant ID.
 - `Search → Axis Space` and `Search → Axis Id`: the axis of the color targets. The default is OKLCH with axis 1, Hue. OKLCH axes are 1 Hue, 2 Chroma, 3 Lightness, 4 H+C, 5 H+L and 6 C+L. RGB axes are 1–7 in the order listed above. The participant ID screen shows the selected axis.
 - `Search → Color Ids`: optional subset of reference colors. Blocks stretch to fill the task. The gray references (IDs 1, 14, 27, 28 and 35) are only allowed on the Lightness axis and the RGB axes.
 - `Search → Background`, `Search → Response Bindings`: see [Background](#background) and [Found-it response](#found-it-response).
-- `Search → Size Target Fraction`: share of targets that change size instead of color, 0.12 by default.
+- `Search → Size Target Fraction`: share of targets that change size instead of color, 0.12 by default. With 0 the instruction leaves out the sentence about larger discs.
+- `Search → Target Profile`, `Ramp Seconds`, `Ramp Max Multiple`, `Ramp Hold Seconds`, `Ramp Min Peak Multiple`, `Ramp Size Increment`: see [Target time course](#target-time-course). `Ramp Seconds` takes one to eight different durations. The values 4 s, 8 s and 2 s are provisional.
 - `Search → Neon Host`: IP address of the Neon Companion phone. See below.
 - Reference radii: put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Oklch Reference Radius` (0.025 in Oklab distance) on an OKLCH axis and `Default Reference Radius` (0.06 in sRGB units) on an RGB axis.
 
@@ -208,10 +243,10 @@ Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/
 
 | File | Contents |
 | --- | --- |
-| `plan.json` | All settings, the axis space (`axisSpace` is 0 for RGB and 1 for OKLCH, as in the Profiler plan) and axis, the 60 disc positions in degrees with their background multiples, the background kind and color, the response bindings, the reference radii with their units and source, both phases with their color blocks (reference color, OKLCH reference and step on OKLCH axes, radius and gamut interval) and every target (onset, disc, kind, signed multiple or size increment), exclusions, and seeds. |
+| `plan.json` | All settings, the axis space (`axisSpace` is 0 for RGB and 1 for OKLCH, as in the Profiler plan) and axis, the 60 disc positions in degrees with their background multiples, the background kind and color, the response bindings, the reference radii with their units and source, both phases with their color blocks (reference color, OKLCH reference and step on OKLCH axes, radius and gamut interval) and every target (onset, end, disc, kind, signed multiple or size increment at its peak, rise, hold and fall times, ramp duration), exclusions, and seeds. `targetProfile` is `ramp` or `step`. `schemaVersion` is 3 since the time course is listed with each target. |
 | `run.json` | Headset, refresh rate, resolution, rendering settings, gaze source, Companion address, calibration notes. |
 | `frames.csv` | One row per frame from the first alignment on: clock, stage, task time, color block, transition weight, base color, radius in the units of the axis, number of targets on screen, array visibility, head pose, eye-to-panel distance. |
-| `targets_state.csv` | One row per frame and target on screen with the envelope weight. |
+| `targets_state.csv` | One row per frame and target on screen with the envelope weight and `level`: the signed multiple of the target's disc in that frame for a color target, or the fractional diameter increase for a size target. |
 | `responses.csv` | One row per found-it press during practice and the main task: frame, clock, the Input System time stamp, the control that was pressed, phase, task time, color block, transition weight, array visibility, and the IDs of the targets on screen (`target_ids`, joined with a vertical bar). |
 | `background.json` | Only with the mosaic: grid, seed, border settings, texture size, the mean color of the pattern, and its mean color in a ring around each disc (from the outline of the largest disc to 1.1° beyond). |
 | `gaze_rt.csv` | Real-time gaze samples as received, with the intersection on the panel in degrees. |
@@ -224,12 +259,13 @@ Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/
 
 ### Verification
 
-- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes in both spaces and checks disc spacing, block timing, target separation and reuse, sign and region balance, that a color shows every multiple before one repeats, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal the Profiler's comparison color at `t = m·R`, that the same seed reproduces a schedule, that out-of-gamut offsets are excluded, that the background and response settings leave the schedule unchanged, and that the mosaic is deterministic with a mean close to the uniform background.
+- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes in both spaces and checks disc spacing, block timing, target separation and reuse, sign and region balance, that a color shows every step multiple before one repeats, that ramp targets rise linearly at the rate of their duration, stop at the gamut limit and use every duration equally often, that the two profiles leave each other's schedules alone, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal the Profiler's comparison color at `t = m·R`, that the same seed reproduces a schedule, that out-of-gamut offsets are excluded, that the background and response settings leave the schedule unchanged, and that the mosaic is deterministic with a mean close to the uniform background.
 - The same checks run on the actual plan every time a participant is opened.
 
 Check on the headset, because none of this can be verified in the Editor:
 
 - [ ] No flicker or jump at target onset and offset, at base color transitions, at the break, or when the task starts.
+- [ ] A ramp target grows smoothly, with no visible steps, at both ramp durations.
 - [ ] A trigger pull during the task adds one row to `responses.csv` and changes nothing on screen.
 - [ ] With `Background` set to Mosaic the pattern is sharp, does not shimmer with small head movements, and disc edges show no fringe against it.
 - [ ] Both eyes show the same colors and the disc outlines are continuous.

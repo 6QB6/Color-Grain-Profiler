@@ -6,6 +6,10 @@ namespace ColorGrain.Search
 {
     public enum SearchBackground { Uniform = 0, Mosaic = 1 }
 
+    // Step: a target fades in quickly to one of several fixed sizes and stays there.
+    // Ramp: a target grows at a constant rate from nothing to the largest size.
+    public enum TargetProfile { Step = 0, Ramp = 1 }
+
     // Open-loop foraging search. Nothing here depends on gaze: the whole stimulus
     // is a function of the plan and the task clock.
     [Serializable]
@@ -43,7 +47,7 @@ namespace ColorGrain.Search
         [Tooltip("Reference color IDs 1-35. Leave empty for every color the axis supports: "
             + "the 30 chromatic colors on OKLCH axes other than Lightness, otherwise all 35.")]
         public int[] colorIds = new int[0];
-        [Tooltip("Target offsets as multiples of the reference radius for the current color.")]
+        [Tooltip("Step targets only. Target offsets as multiples of the reference radius for the current color.")]
         public float[] colorMultiples = { .3f, .5f, .75f, 1f, 1.5f, 2f };
         [Tooltip("Non-target discs keep a fixed offset drawn from +/- this multiple.")]
         public float backgroundMultipleRange = .1f;
@@ -55,7 +59,26 @@ namespace ColorGrain.Search
 
         [Header("Size control targets")]
         [Range(0f, .5f)] public float sizeTargetFraction = .12f;
+        [Tooltip("Step targets only. Fractional diameter increases.")]
         public float[] sizeIncrements = { .06f, .10f, .15f };
+
+        [Header("Target time course")]
+        [Tooltip("Ramp: a target grows at a constant rate to Ramp Max Multiple over one of Ramp Seconds and holds "
+            + "for Ramp Hold Seconds. Step: a target fades in over Fade In Seconds to one of Color Multiples and "
+            + "holds for Hold Seconds. Both return over Fade Out Seconds. Use one choice for every participant of a study.")]
+        public TargetProfile targetProfile = TargetProfile.Ramp;
+        [Tooltip("Ramp only. Seconds a ramp takes from zero to Ramp Max Multiple. Consecutive targets use every "
+            + "value once, in random order, before one repeats.")]
+        public float[] rampSeconds = { 4f, 8f };
+        [Tooltip("Ramp only. Multiple of the reference radius at the end of a ramp.")]
+        public float rampMaxMultiple = 2f;
+        [Tooltip("Ramp only. Seconds a target stays at its peak after a full ramp.")]
+        public float rampHoldSeconds = 2f;
+        [Tooltip("Ramp only. A ramp stops at the gamut limit of its color and holds there. A side of a color "
+            + "that cannot reach this multiple gets no targets.")]
+        public float rampMinPeakMultiple = .75f;
+        [Tooltip("Ramp only. Fractional diameter increase of a size target at the end of its ramp.")]
+        public float rampSizeIncrement = .15f;
 
         [Header("Found-it response (recorded only: the display never reacts)")]
         [Tooltip("Controller buttons the participant presses on finding a target, without aiming. "
@@ -66,7 +89,9 @@ namespace ColorGrain.Search
         };
 
         [Header("Schedule")]
+        [Tooltip("Step targets only.")]
         public float fadeInSeconds = 1f;
+        [Tooltip("Step targets only.")]
         public float holdSeconds = 8f;
         public float fadeOutSeconds = 1f;
         public float onsetGapMinSeconds = 1.6f;
@@ -82,6 +107,7 @@ namespace ColorGrain.Search
         public float pauseAtSeconds = 300f;
         public float practiceSeconds = 60f;
         public int practiceColorCount = 4;
+        [Tooltip("Step targets only. Practice with ramp targets uses the ramps of the main task.")]
         public float[] practiceMultiples = { 1.5f, 2.5f };
 
         [Header("Gaze validation and head synchronization")]
@@ -103,16 +129,23 @@ namespace ColorGrain.Search
         public float flushIntervalSeconds = 5f;
         public float longFrameMilliseconds = 12f;
 
+        public bool Ramp => targetProfile == TargetProfile.Ramp;
+        // Life of a step target.
         public float TargetLifeSeconds => fadeInSeconds + holdSeconds + fadeOutSeconds;
+        // Life of a ramp target. It does not depend on where the ramp stops.
+        public float RampLifeSeconds(float ramp) => ramp + rampHoldSeconds + fadeOutSeconds;
+        public float MinTargetLifeSeconds => Ramp ? RampLifeSeconds(Mathf.Min(rampSeconds)) : TargetLifeSeconds;
+        public float MaxTargetLifeSeconds => Ramp ? RampLifeSeconds(Mathf.Max(rampSeconds)) : TargetLifeSeconds;
         public float DefaultRadius => axisSpace == AxisSpace.Oklch ? defaultOklchReferenceRadius : defaultReferenceRadius;
         public int AxisCount => axisSpace == AxisSpace.Oklch ? OklchProtocol.AxisCount : StudyProtocol.Axes.Length;
         public float MaxDiscDiameterDegrees
         {
             get
             {
-                float increment = 0f;
-                foreach (float value in sizeIncrements)
-                    increment = Mathf.Max(increment, value);
+                float increment = Ramp ? rampSizeIncrement : 0f;
+                if (!Ramp)
+                    foreach (float value in sizeIncrements)
+                        increment = Mathf.Max(increment, value);
                 return discDiameterDegrees * (1f + increment);
             }
         }
@@ -141,9 +174,26 @@ namespace ColorGrain.Search
                 && (background == SearchBackground.Uniform || background == SearchBackground.Mosaic)
                 && mosaicGrid.x >= 2 && mosaicGrid.x <= 256 && mosaicGrid.y >= 2 && mosaicGrid.y <= 256
                 && mosaicOutlineArcminutes >= 0f && mosaicOutlineDarkness >= 0f && mosaicOutlineDarkness <= 1f
-                && mosaicTextureWidth >= 256 && mosaicTextureWidth <= 4096 && responseBindings != null;
+                && mosaicTextureWidth >= 256 && mosaicTextureWidth <= 4096 && responseBindings != null
+                && (targetProfile == TargetProfile.Step || targetProfile == TargetProfile.Ramp)
+                && rampSeconds != null && rampSeconds.Length > 0 && rampSeconds.Length <= 8
+                && rampHoldSeconds >= 0f && rampSizeIncrement > 0f;
             if (!ok)
                 throw new ArgumentException("Invalid search settings. See README for supported values.");
+            if (Ramp && (!(rampMinPeakMultiple > backgroundMultipleRange) || !(rampMaxMultiple >= rampMinPeakMultiple)))
+                throw new ArgumentException("The smallest ramp peak must exceed the background range "
+                    + "and must not exceed the ramp's largest multiple.");
+            // A ramp starts at the disc's own offset, so it can take this much longer than its nominal duration.
+            if (Ramp && rampHoldSeconds * rampMaxMultiple < Mathf.Max(rampSeconds) * backgroundMultipleRange)
+                throw new ArgumentException("Ramp Hold Seconds is too short for the background range.");
+            for (int i = 0; i < rampSeconds.Length; i++)
+            {
+                if (!(rampSeconds[i] > 0f))
+                    throw new ArgumentException("Ramp durations must be positive.");
+                for (int j = 0; j < i; j++)
+                    if (rampSeconds[j] == rampSeconds[i])
+                        throw new ArgumentException("Ramp durations must not repeat.");
+            }
 
             foreach (int count in rowCounts)
                 if (count < 1)
@@ -217,11 +267,20 @@ namespace ColorGrain.Search
         public int itemId;
         public float onsetSeconds;
         public float endSeconds;
-        // Signed multiple of the reference radius along the axis. Zero for size targets.
+        // Signed multiple of the reference radius along the axis at the target's peak. Zero for size targets.
         public float signedMultiple;
-        // Fractional diameter increase. Zero for color targets.
+        // Fractional diameter increase at the target's peak. Zero for color targets.
         public float sizeIncrement;
-        // Block and color that contain the middle of the plateau.
+        // The change rises to its peak over riseSeconds, stays for holdSeconds and returns over
+        // fallSeconds. The rise is a smoothstep for step targets and linear for ramp targets.
+        public float riseSeconds;
+        public float holdSeconds;
+        public float fallSeconds;
+        // Ramp targets: seconds a ramp from zero to rampMaxMultiple (or rampSizeIncrement) takes. A
+        // color ramp rises at that rate from its disc's own offset to its peak, so riseSeconds differs
+        // a little from rampSeconds and is shorter when the ramp stops at a gamut limit. Zero for step targets.
+        public float rampSeconds;
+        // Block and color that contain the middle of the rise and plateau (ramp targets) or of the plateau (step targets).
         public int blockId;
         public int colorId;
         public bool separationRelaxed;
@@ -271,6 +330,8 @@ namespace ColorGrain.Search
         public string offsetModel;
         public string radiusUnits;
         public string paletteId;
+        // "ramp" or "step". The time course of each target is listed with the target.
+        public string targetProfile;
         // "uniform" or "mosaic". backgroundSrgb is the uniform color and the linear-light mean of the mosaic cells.
         public string backgroundKind;
         public Vector3 backgroundSrgb;
@@ -287,12 +348,14 @@ namespace ColorGrain.Search
 
     public static class SearchProtocol
     {
-        public const int SchemaVersion = 2;
+        public const int SchemaVersion = 3;
         public const string ColorTarget = "color";
         public const string SizeTarget = "size";
         public const int RegionColumns = 3;
         public const int RegionRows = 2;
         private const int ColorOrderAttempts = 400;
+        // A ramp deck holds the two sides of the axis.
+        private static readonly float[] RampSides = { 1f };
 
         public static float Smooth(float x)
         {
@@ -300,15 +363,17 @@ namespace ColorGrain.Search
             return x * x * (3f - 2f * x);
         }
 
-        // Envelope of one target: zero outside its life, one on the plateau.
-        public static float Weight(float secondsSinceOnset, SearchSettings settings)
+        // Envelope of one target: zero outside its life, one on the plateau. A ramp target rises
+        // linearly, so its offset grows at a constant rate. Every other edge is a smoothstep.
+        public static float Weight(float secondsSinceOnset, SearchTarget target)
         {
-            if (secondsSinceOnset <= 0f || secondsSinceOnset >= settings.TargetLifeSeconds)
+            if (secondsSinceOnset <= 0f || secondsSinceOnset >= target.endSeconds - target.onsetSeconds)
                 return 0f;
-            if (secondsSinceOnset < settings.fadeInSeconds)
-                return Smooth(secondsSinceOnset / settings.fadeInSeconds);
-            float fromPlateauEnd = secondsSinceOnset - settings.fadeInSeconds - settings.holdSeconds;
-            return fromPlateauEnd <= 0f ? 1f : 1f - Smooth(fromPlateauEnd / settings.fadeOutSeconds);
+            if (secondsSinceOnset < target.riseSeconds)
+                return target.rampSeconds > 0f ? secondsSinceOnset / target.riseSeconds
+                    : Smooth(secondsSinceOnset / target.riseSeconds);
+            float fromPlateauEnd = secondsSinceOnset - target.riseSeconds - target.holdSeconds;
+            return fromPlateauEnd <= 0f ? 1f : 1f - Smooth(fromPlateauEnd / target.fallSeconds);
         }
 
         // Mean of the mosaic palette in linear light, so mean adaptation stays close to the Profiler.
@@ -400,6 +465,7 @@ namespace ColorGrain.Search
                     : "c + m * R(c) * u in gamma-encoded sRGB",
                 radiusUnits = oklch ? "local Oklab distance at the reference" : "gamma-encoded sRGB distance",
                 paletteId = study.paletteId,
+                targetProfile = settings.Ramp ? "ramp" : "step",
                 backgroundKind = settings.background == SearchBackground.Mosaic ? "mosaic" : "uniform",
                 backgroundSrgb = MeanPaletteSrgb(study.paletteSrgb),
                 responseBindings = (string[])settings.responseBindings.Clone(), radiiSource = radiiSource,
@@ -414,13 +480,16 @@ namespace ColorGrain.Search
                         (1 - row) * settings.validationHalfHeightDegrees);
 
             int practiceCount = Mathf.Min(settings.practiceColorCount, colorIds.Length);
+            // Ramp targets always end at the same multiple, in practice as in the main task.
+            float[] practiceMultiples = settings.Ramp ? new[] { settings.rampMaxMultiple } : settings.practiceMultiples;
+            float[] mainMultiples = settings.Ramp ? new[] { settings.rampMaxMultiple } : settings.colorMultiples;
             // Practice should be easy, so prefer colors that can show every practice multiple on both sides.
             var practiceIds = new List<int>();
             foreach (int colorId in colorIds)
             {
                 TrialSpec spec = StudyProtocol.MakeTrial(colors[colorId - 1], colorId, settings.axisId, settings.axisSpace);
                 bool fits = true;
-                foreach (float multiple in settings.practiceMultiples)
+                foreach (float multiple in practiceMultiples)
                     fits &= multiple * radii[colorId - 1] <= settings.gamutFraction * Mathf.Min(spec.tMax, -spec.tMin);
                 if (fits)
                     practiceIds.Add(colorId);
@@ -430,9 +499,9 @@ namespace ColorGrain.Search
             random.Shuffle(practiceIds);
             practiceIds.RemoveRange(practiceCount, practiceIds.Count - practiceCount);
             plan.practice = MakePhase("practice", seed, settings.practiceSeconds, 0f, practiceIds.ToArray(),
-                settings.practiceMultiples, plan, colors, random);
+                practiceMultiples, plan, colors, random);
             plan.main = MakePhase("main", seed, settings.mainSeconds, settings.pauseAtSeconds, colorIds,
-                settings.colorMultiples, plan, colors, random);
+                mainMultiples, plan, colors, random);
             return plan;
         }
 
@@ -557,7 +626,8 @@ namespace ColorGrain.Search
         private static void MakeTargets(SearchPhasePlan phase, SearchPlan plan, SearchRandom random)
         {
             SearchSettings settings = plan.settings;
-            float life = settings.TargetLifeSeconds;
+            bool ramp = settings.Ramp;
+            float life = settings.MaxTargetLifeSeconds;
 
             // No target is alive at the planned break, so the task stops and resumes on a clean array.
             var onsets = new List<float>();
@@ -576,18 +646,39 @@ namespace ColorGrain.Search
                 segmentStart = segmentEnd;
             }
 
-            // Size targets are spread evenly through the sequence: one at a random place in each
-            // stretch of 1 / fraction targets. A color keeps one target per multiple where it can,
-            // so the place is taken from colors that have targets to spare.
             int count = onsets.Count;
+            // Ramp: the duration of each ramp is fixed before its color, so that the block a target
+            // belongs to is known. Consecutive targets use every duration once before one repeats.
+            var rampOf = new float[count];
+            if (ramp)
+            {
+                var durations = new List<float>();
+                for (int i = 0; i < count; i++)
+                {
+                    if (durations.Count == 0)
+                    {
+                        durations.AddRange(settings.rampSeconds);
+                        random.Shuffle(durations);
+                    }
+                    rampOf[i] = durations[durations.Count - 1];
+                    durations.RemoveAt(durations.Count - 1);
+                }
+            }
+
             var isSize = new bool[count];
             var blockOf = new int[count];
             var colorTargetsLeft = new int[phase.blocks.Length];
             for (int i = 0; i < count; i++)
             {
-                blockOf[i] = BlockAt(phase, onsets[i] + settings.fadeInSeconds + .5f * settings.holdSeconds).blockId;
+                float middle = ramp ? onsets[i] + .5f * (rampOf[i] + settings.rampHoldSeconds)
+                    : onsets[i] + settings.fadeInSeconds + .5f * settings.holdSeconds;
+                blockOf[i] = BlockAt(phase, middle).blockId;
                 colorTargetsLeft[blockOf[i]]++;
             }
+            // Size targets are spread evenly through the sequence: one at a random place in each
+            // stretch of 1 / fraction targets. Step: a color keeps one target per multiple where it
+            // can, so the place is taken from colors that have targets to spare. Ramp: the place is
+            // taken from the colors with the most targets left in that stretch.
             if (settings.sizeTargetFraction > 0f)
             {
                 float stride = 1f / settings.sizeTargetFraction;
@@ -597,8 +688,11 @@ namespace ColorGrain.Search
                     int first = Mathf.RoundToInt(start);
                     int end = Mathf.RoundToInt(start + stride);
                     spare.Clear();
+                    int most = 0;
                     for (int i = first; i < end; i++)
-                        if (colorTargetsLeft[blockOf[i]] > phase.multiples.Length)
+                        most = Mathf.Max(most, colorTargetsLeft[blockOf[i]]);
+                    for (int i = first; i < end; i++)
+                        if (ramp ? colorTargetsLeft[blockOf[i]] == most : colorTargetsLeft[blockOf[i]] > phase.multiples.Length)
                             spare.Add(i);
                     int pick = spare.Count > 0 ? spare[random.NextIndex(spare.Count)] : first + random.NextIndex(end - first);
                     isSize[pick] = true;
@@ -618,22 +712,36 @@ namespace ColorGrain.Search
             for (int i = 0; i < count; i++)
             {
                 float onset = onsets[i];
-                float end = onset + life;
-                ColorBlock nominal = BlockAt(phase, onset + settings.fadeInSeconds + .5f * settings.holdSeconds);
+                float end = onset + (ramp ? settings.RampLifeSeconds(rampOf[i]) : life);
+                ColorBlock nominal = phase.blocks[blockOf[i]];
                 var target = new SearchTarget
                 {
                     targetId = i + 1, onsetSeconds = onset, endSeconds = end,
-                    blockId = nominal.blockId, colorId = nominal.colorId
+                    blockId = nominal.blockId, colorId = nominal.colorId,
+                    riseSeconds = ramp ? rampOf[i] : settings.fadeInSeconds,
+                    holdSeconds = ramp ? settings.rampHoldSeconds : settings.holdSeconds,
+                    fallSeconds = settings.fadeOutSeconds, rampSeconds = rampOf[i]
                 };
 
                 if (!isSize[i])
                 {
                     TouchedBlocks(phase, onset, end, touched);
-                    if (!decks.TryGetValue(nominal.colorId, out List<float> deck) || deck.Count == 0)
-                        decks[nominal.colorId] = deck = NewDeck(phase.multiples, random);
+                    // Step: one deck of signed multiples per color. Ramp: one deck with the two
+                    // sides per color and ramp duration, so the sides alternate within each duration.
+                    int deckId = ramp ? nominal.colorId * 16 + Array.IndexOf(settings.rampSeconds, rampOf[i])
+                        : nominal.colorId;
+                    float[] cards = ramp ? RampSides : phase.multiples;
+                    if (!decks.TryGetValue(deckId, out List<float> deck) || deck.Count == 0)
+                        decks[deckId] = deck = NewDeck(cards, random);
                     // Deal from the deck. A combination that does not fit the gamut for this color
                     // (or for the neighbor it fades into) is noted and dropped. The same multiple on
                     // the other side then takes its place, so the color still shows that magnitude.
+                    // A ramp stops at the gamut limit instead, and only a side whose limit lies below
+                    // rampMinPeakMultiple is dropped. Of the two sides, the one that can rise further
+                    // here goes first, so a neighbor with a tighter limit shortens as few ramps as possible.
+                    if (ramp && deck.Count == 2 && Mathf.Abs(RampPeak(deck[1], touched, settings))
+                        > Mathf.Abs(RampPeak(deck[0], touched, settings)))
+                        deck.Reverse();
                     float chosen = 0f;
                     for (int attempt = 0; attempt < 2 && chosen == 0f; attempt++)
                     {
@@ -649,19 +757,24 @@ namespace ColorGrain.Search
                                     if (!deck.Remove(combo))
                                         break;
                                 }
-                                if (Feasible(combo, touched, settings))
+                                if (ramp)
+                                    chosen = RampPeak(combo, touched, settings);
+                                else if (Feasible(combo, touched, settings))
                                     chosen = combo;
-                                else if (excluded.Add(nominal.colorId + "/" + combo.ToString("R",
+                                if (chosen == 0f && excluded.Add(nominal.colorId + "/" + combo.ToString("R",
                                     System.Globalization.CultureInfo.InvariantCulture)))
                                     exclusions.Add(new SearchExclusion
                                     {
-                                        colorId = nominal.colorId, signedMultiple = combo,
-                                        reason = "offset exceeds the gamut fraction for this color or its neighbor"
+                                        colorId = nominal.colorId,
+                                        signedMultiple = ramp ? combo * settings.rampMinPeakMultiple : combo,
+                                        reason = ramp
+                                            ? "the gamut fraction for this color or its neighbor lies below the smallest ramp peak"
+                                            : "offset exceeds the gamut fraction for this color or its neighbor"
                                     });
                             }
                         }
                         if (chosen == 0f)
-                            decks[nominal.colorId] = deck = NewDeck(phase.multiples, random);
+                            decks[deckId] = deck = NewDeck(cards, random);
                     }
                     if (chosen != 0f)
                     {
@@ -671,7 +784,12 @@ namespace ColorGrain.Search
                     else
                         isSize[i] = true;
                 }
-                if (isSize[i])
+                if (isSize[i] && ramp)
+                {
+                    target.kind = SizeTarget;
+                    target.sizeIncrement = settings.rampSizeIncrement;
+                }
+                else if (isSize[i])
                 {
                     if (sizeDeck.Count == 0)
                     {
@@ -723,6 +841,15 @@ namespace ColorGrain.Search
                 candidates.RemoveAll(candidate => regionCounts[plan.items[candidate].region] != fewest);
                 target.itemId = candidates[random.NextIndex(candidates.Count)];
                 regionCounts[plan.items[target.itemId].region]++;
+                if (ramp && target.kind == ColorTarget)
+                {
+                    // Every ramp of one duration changes at the same rate, rampMaxMultiple per
+                    // rampSeconds, starting from the disc's own offset. The life of the target is
+                    // fixed, so a ramp that reaches its peak sooner holds it for longer.
+                    target.riseSeconds = rampOf[i] / settings.rampMaxMultiple
+                        * Mathf.Abs(target.signedMultiple - plan.items[target.itemId].backgroundMultiple);
+                    target.holdSeconds = rampOf[i] + settings.rampHoldSeconds - target.riseSeconds;
+                }
                 targets.Add(target);
             }
 
@@ -793,6 +920,20 @@ namespace ColorGrain.Search
             return true;
         }
 
+        // Signed peak of a ramp on one side: rampMaxMultiple, or the gamut limit of the touched blocks
+        // if that is smaller, rounded down to a thousandth. Zero when the side cannot reach rampMinPeakMultiple.
+        private static float RampPeak(float side, List<ColorBlock> blocks, SearchSettings settings)
+        {
+            float peak = settings.rampMaxMultiple;
+            foreach (ColorBlock block in blocks)
+            {
+                float limit = settings.gamutFraction * (side > 0f ? block.tMax : -block.tMin) / block.radius;
+                if (limit < peak)
+                    peak = Mathf.Floor(limit * 1000f) / 1000f;
+            }
+            return peak >= settings.rampMinPeakMultiple ? (side > 0f ? peak : -peak) : 0f;
+        }
+
         public static float ItemDistance(SearchItem a, SearchItem b)
         {
             float dx = a.xDegrees - b.xDegrees;
@@ -836,7 +977,8 @@ namespace ColorGrain.Search
         {
             SearchSettings settings = plan.settings;
             string name = phase.phase;
-            float life = settings.TargetLifeSeconds;
+            bool ramp = settings.Ramp;
+            float life = settings.MaxTargetLifeSeconds;
 
             for (int i = 0; i < phase.blocks.Length; i++)
             {
@@ -861,15 +1003,28 @@ namespace ColorGrain.Search
 
             var perColor = new Dictionary<int, int[]>();
             var magnitudes = new Dictionary<int, HashSet<float>>();
+            // Ramp: sides per color and ramp duration, and how often each duration is used.
+            var perRamp = new Dictionary<int, int[]>();
+            var rampUses = new int[settings.rampSeconds.Length];
             var regionCounts = new int[RegionColumns * RegionRows];
             for (int i = 0; i < phase.targets.Length; i++)
             {
                 SearchTarget target = phase.targets[i];
                 if (target.targetId != i + 1 || (i > 0 && target.onsetSeconds < phase.targets[i - 1].onsetSeconds))
                     failures.Add($"{name}: targets are not in onset order.");
-                if (target.onsetSeconds < 0f || Mathf.Abs(target.endSeconds - target.onsetSeconds - life) > 1e-3f
-                    || target.endSeconds > phase.durationSeconds + 1e-3f)
+                float targetLife = target.endSeconds - target.onsetSeconds;
+                if (target.onsetSeconds < 0f || target.endSeconds > phase.durationSeconds + 1e-3f)
                     failures.Add($"{name}: target {target.targetId} does not fit in the phase.");
+                if (target.riseSeconds <= 0f || target.holdSeconds < 0f || target.fallSeconds <= 0f
+                    || Mathf.Abs(target.riseSeconds + target.holdSeconds + target.fallSeconds - targetLife) > 1e-3f)
+                    failures.Add($"{name}: target {target.targetId} has an inconsistent time course.");
+                int rampIndex = Array.IndexOf(settings.rampSeconds, target.rampSeconds);
+                if (ramp ? rampIndex < 0 || Mathf.Abs(targetLife - settings.RampLifeSeconds(target.rampSeconds)) > 1e-3f
+                    : target.rampSeconds != 0f || Mathf.Abs(targetLife - life) > 1e-3f
+                        || target.riseSeconds != settings.fadeInSeconds || target.holdSeconds != settings.holdSeconds)
+                    failures.Add($"{name}: target {target.targetId} does not follow the {plan.targetProfile} time course.");
+                else if (ramp)
+                    rampUses[rampIndex]++;
                 if (phase.pauseAtSeconds > 0f && target.onsetSeconds < phase.pauseAtSeconds
                     && target.endSeconds > phase.pauseAtSeconds + 1e-3f)
                     failures.Add($"{name}: target {target.targetId} is alive at the planned break.");
@@ -879,6 +1034,25 @@ namespace ColorGrain.Search
                 if (color != (target.signedMultiple != 0f) || color == (target.sizeIncrement != 0f))
                     failures.Add($"{name}: target {target.targetId} mixes color and size changes.");
                 regionCounts[plan.items[target.itemId].region]++;
+                if (ramp && rampIndex >= 0)
+                {
+                    // A ramp ends at rampMaxMultiple, or lower at a gamut limit, and always rises at the same rate.
+                    float peak = Mathf.Abs(target.signedMultiple);
+                    float travel = Mathf.Abs(target.signedMultiple - plan.items[target.itemId].backgroundMultiple);
+                    if (color && (peak > settings.rampMaxMultiple + 1e-6f || peak < settings.rampMinPeakMultiple - 1e-6f
+                        || Mathf.Abs(target.riseSeconds * settings.rampMaxMultiple - target.rampSeconds * travel) > 1e-3f))
+                        failures.Add($"{name}: target {target.targetId} has a wrong ramp peak or rate.");
+                    if (!color && (target.sizeIncrement != settings.rampSizeIncrement
+                        || target.riseSeconds != target.rampSeconds))
+                        failures.Add($"{name}: target {target.targetId} has a wrong size ramp.");
+                    if (color)
+                    {
+                        int rampKey = target.colorId * 16 + rampIndex;
+                        if (!perRamp.TryGetValue(rampKey, out int[] sides))
+                            perRamp[rampKey] = sides = new int[2];
+                        sides[target.signedMultiple > 0f ? 0 : 1]++;
+                    }
+                }
                 if (color)
                 {
                     if (!perColor.TryGetValue(target.colorId, out int[] signs))
@@ -907,7 +1081,7 @@ namespace ColorGrain.Search
                 limited.Add(exclusion.colorId);
             foreach (KeyValuePair<int, int[]> entry in perColor)
             {
-                if (limited.Contains(entry.Key))
+                if (limited.Contains(entry.Key) || ramp)
                     continue;
                 if (Mathf.Abs(entry.Value[0] - entry.Value[1]) > 1)
                     failures.Add($"{name}: color {entry.Key} has unbalanced signs "
@@ -915,6 +1089,22 @@ namespace ColorGrain.Search
                 // A color shows as many different multiples as its number of color targets allows.
                 if (magnitudes[entry.Key].Count < Mathf.Min(phase.multiples.Length, entry.Value[0] + entry.Value[1]))
                     failures.Add($"{name}: color {entry.Key} repeats a multiple before showing every multiple.");
+            }
+            // Ramp: within a color the two sides alternate for each ramp duration.
+            foreach (KeyValuePair<int, int[]> entry in perRamp)
+                if (!limited.Contains(entry.Key / 16) && Mathf.Abs(entry.Value[0] - entry.Value[1]) > 1)
+                    failures.Add($"{name}: color {entry.Key / 16} has unbalanced signs for one ramp duration "
+                        + $"({entry.Value[0]} positive, {entry.Value[1]} negative).");
+            if (ramp)
+            {
+                int fewest = int.MaxValue, most = 0;
+                foreach (int uses in rampUses)
+                {
+                    fewest = Mathf.Min(fewest, uses);
+                    most = Mathf.Max(most, uses);
+                }
+                if (most - fewest > 1)
+                    failures.Add($"{name}: ramp durations are used unequally ({fewest} to {most} targets).");
             }
             if (phase.phase == "main")
                 foreach (ColorBlock block in phase.blocks)
@@ -936,7 +1126,7 @@ namespace ColorGrain.Search
             var evaluator = new SearchEvaluator(plan, phase);
             var srgb = new Vector3[plan.items.Length];
             var diameters = new float[plan.items.Length];
-            int expectedLow = Mathf.FloorToInt(life / settings.onsetGapMaxSeconds);
+            int expectedLow = Mathf.FloorToInt(settings.MinTargetLifeSeconds / settings.onsetGapMaxSeconds);
             int expectedHigh = Mathf.FloorToInt(life / settings.onsetGapMinSeconds) + 1;
             for (float t = 0f; t < phase.durationSeconds; t += .1f)
             {
@@ -962,7 +1152,7 @@ namespace ColorGrain.Search
             {
                 if (target.kind != ColorTarget)
                     continue;
-                float t = target.onsetSeconds + settings.fadeInSeconds + .5f * settings.holdSeconds;
+                float t = target.onsetSeconds + target.riseSeconds + .5f * target.holdSeconds;
                 evaluator.Evaluate(t, srgb, diameters);
                 bool hit;
                 if (plan.axisSpace == AxisSpace.Rgb)
@@ -1015,15 +1205,23 @@ namespace ColorGrain.Search
         public static string Summary(SearchPlan plan)
         {
             SearchPhasePlan main = plan.main;
-            int colorTargets = 0, relaxed = 0;
+            SearchSettings settings = plan.settings;
+            int colorTargets = 0, relaxed = 0, shortened = 0;
             foreach (SearchTarget target in main.targets)
             {
                 if (target.kind == ColorTarget)
                     colorTargets++;
+                if (target.kind == ColorTarget && settings.Ramp
+                    && Mathf.Abs(target.signedMultiple) < settings.rampMaxMultiple)
+                    shortened++;
                 if (target.separationRelaxed)
                     relaxed++;
             }
-            return $"{plan.items.Length} discs, {AxisLabel(plan)}, {main.blocks.Length} colors, "
+            string profile = settings.Ramp
+                ? $"ramp targets to {settings.rampMaxMultiple.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} "
+                    + $"({shortened} stop at a gamut limit)"
+                : "step targets";
+            return $"{plan.items.Length} discs, {AxisLabel(plan)}, {main.blocks.Length} colors, {profile}, "
                 + $"{main.targets.Length} targets ({colorTargets} color, {main.targets.Length - colorTargets} size), "
                 + $"{main.exclusions.Length} excluded combinations, {relaxed} relaxed separations, "
                 + $"largest color step {main.worstColorStepSrgb:F2}, break at {main.pauseAtSeconds:F1} s";
@@ -1050,6 +1248,9 @@ namespace ColorGrain.Search
 
         public readonly List<int> ActiveTargets = new List<int>();
         public readonly List<float> ActiveWeights = new List<float>();
+        // What each target on screen shows in this frame: the signed multiple of its disc (color
+        // targets) or the fractional diameter increase (size targets).
+        public readonly List<float> ActiveLevels = new List<float>();
         public int BlockIndex { get; private set; }
         public float TransitionWeight { get; private set; }
         public Vector3 BaseSrgb { get; private set; }
@@ -1089,20 +1290,27 @@ namespace ColorGrain.Search
 
             ActiveTargets.Clear();
             ActiveWeights.Clear();
+            ActiveLevels.Clear();
             foreach (SearchTarget target in phase.targets)
             {
                 if (target.onsetSeconds >= seconds)
                     break;
                 if (target.endSeconds <= seconds)
                     continue;
-                float weight = SearchProtocol.Weight(seconds - target.onsetSeconds, settings);
+                float weight = SearchProtocol.Weight(seconds - target.onsetSeconds, target);
                 ActiveTargets.Add(target.targetId);
                 ActiveWeights.Add(weight);
                 if (target.kind == SearchProtocol.ColorTarget)
+                {
                     multiples[target.itemId] = Mathf.Lerp(multiples[target.itemId], target.signedMultiple, weight);
+                    ActiveLevels.Add(multiples[target.itemId]);
+                }
                 else
+                {
                     itemDiameterDegrees[target.itemId] = settings.discDiameterDegrees
                         * (1f + target.sizeIncrement * weight);
+                    ActiveLevels.Add(target.sizeIncrement * weight);
+                }
             }
 
             // Between two base colors every disc blends, in sRGB, from its color in this block to its

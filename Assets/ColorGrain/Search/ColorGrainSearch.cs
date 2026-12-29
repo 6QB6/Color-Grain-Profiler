@@ -35,9 +35,11 @@ namespace ColorGrain.Search
         private const string NoResponseInstructions =
             "찾으면 그 원을 잠깐 바라보고 다음 원을 찾아주세요.\n"
             + "버튼은 누르지 않습니다.\n";
-        private const string SearchInstructions =
-            "가끔은 색이 아니라 크기가 조금 큰 원도 있습니다.\n"
-            + "화면 전체를 자유롭게 탐색해주세요.";
+        private const string RampInstructions =
+            "색은 서서히 달라집니다.\n"
+            + "확실해질 때까지 기다리지 말고, 다르다고 느끼면 바로 찾은 것입니다.\n";
+        private const string SizeInstructions = "가끔은 색이 아니라 크기가 조금 큰 원도 있습니다.\n";
+        private const string SearchInstructions = "화면 전체를 자유롭게 탐색해주세요.";
         private static readonly Vector3 AlignmentBackground = new Vector3(.16f, .16f, .16f);
         private static readonly string[] StageNames = Enum.GetNames(typeof(Stage));
         private static readonly string[] StepNames = Enum.GetNames(typeof(Step));
@@ -129,8 +131,9 @@ namespace ColorGrain.Search
         private float Distance => settings.viewingDistanceMetres;
         private string RootDirectory => Path.Combine(Application.persistentDataPath, "ColorGrainExperiment");
         private string ConfirmHint => production ? settings.confirmLabel : "Enter";
-        private string TaskInstructions => LookInstructions
-            + (search.responseBindings.Length > 0 ? ResponseInstructions : NoResponseInstructions) + SearchInstructions;
+        private string TaskInstructions => LookInstructions + (search.Ramp ? RampInstructions : "")
+            + (search.responseBindings.Length > 0 ? ResponseInstructions : NoResponseInstructions)
+            + (search.sizeTargetFraction > 0f ? SizeInstructions : "") + SearchInstructions;
         private string AlignHint => production ? settings.alignPauseLabel : "R";
 
         private void Awake()
