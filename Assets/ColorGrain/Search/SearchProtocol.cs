@@ -39,21 +39,15 @@ namespace ColorGrain.Search
         public int mosaicTextureWidth = 2048;
 
         [Header("Color")]
-        [Tooltip("Space of the adjustment axis. Use the protocol of the Profiler run that supplies the reference radii.")]
-        public AxisSpace axisSpace = AxisSpace.Oklch;
-        [Tooltip("Axis ID in that space. OKLCH: 1 Hue, 2 Chroma, 3 Lightness, 4 H+C, 5 H+L, 6 C+L. "
-            + "RGB: 1-7 in StudyProtocol.Axes order. All color targets lie on this one axis.")]
-        public int axisId = 1;
-        [Tooltip("Reference color IDs 1-35. Leave empty for every color the axis supports: "
-            + "the 30 chromatic colors on OKLCH axes other than Lightness, otherwise all 35.")]
+        [Tooltip("Reference color IDs 1-35. Leave empty for the 30 chromatic colors. "
+            + "The five gray colors have no hue and cannot be listed.")]
         public int[] colorIds = new int[0];
         [Tooltip("Step targets only. Target offsets as multiples of the reference radius for the current color.")]
         public float[] colorMultiples = { .3f, .5f, .75f, 1f, 1.5f, 2f };
         [Tooltip("Non-target discs keep a fixed offset drawn from +/- this multiple.")]
         public float backgroundMultipleRange = .1f;
-        [Tooltip("RGB radius in sRGB units for every color when reference_radii.json is absent.")]
-        public float defaultReferenceRadius = .06f;
-        [Tooltip("OKLCH radius in local Oklab distance for every color when reference_radii.json is absent.")]
+        [Tooltip("Reference radius in Oklab arc length for every color and every participant when "
+            + "reference_radii.json is absent.")]
         public float defaultOklchReferenceRadius = .025f;
         [Range(.1f, 1f)] public float gamutFraction = .95f;
 
@@ -136,8 +130,7 @@ namespace ColorGrain.Search
         public float RampLifeSeconds(float ramp) => ramp + rampHoldSeconds + fadeOutSeconds;
         public float MinTargetLifeSeconds => Ramp ? RampLifeSeconds(Mathf.Min(rampSeconds)) : TargetLifeSeconds;
         public float MaxTargetLifeSeconds => Ramp ? RampLifeSeconds(Mathf.Max(rampSeconds)) : TargetLifeSeconds;
-        public float DefaultRadius => axisSpace == AxisSpace.Oklch ? defaultOklchReferenceRadius : defaultReferenceRadius;
-        public int AxisCount => axisSpace == AxisSpace.Oklch ? OklchProtocol.AxisCount : StudyProtocol.Axes.Length;
+        public float DefaultRadius => defaultOklchReferenceRadius;
         public float MaxDiscDiameterDegrees
         {
             get
@@ -155,10 +148,9 @@ namespace ColorGrain.Search
             bool ok = panelWidthDegrees > 0f && panelWidthDegrees <= 90f && panelHeightDegrees > 0f
                 && panelHeightDegrees <= 70f && discDiameterDegrees > 0f && outlineArcminutes >= 0f
                 && gridPitchDegrees > discDiameterDegrees && rowCounts != null && rowCounts.Length > 0
-                && positionJitterDegrees >= 0f && (axisSpace == AxisSpace.Rgb || axisSpace == AxisSpace.Oklch)
-                && axisId >= 1 && axisId <= AxisCount
+                && positionJitterDegrees >= 0f
                 && colorMultiples != null && colorMultiples.Length > 0 && backgroundMultipleRange >= 0f
-                && defaultReferenceRadius > 0f && defaultOklchReferenceRadius > 0f
+                && defaultOklchReferenceRadius > 0f
                 && gamutFraction > 0f && gamutFraction <= 1f
                 && sizeTargetFraction >= 0f && sizeTargetFraction < 1f && sizeIncrements != null
                 && (sizeTargetFraction == 0f || sizeIncrements.Length > 0)
@@ -217,9 +209,8 @@ namespace ColorGrain.Search
                 {
                     if (colorIds[i] < 1 || colorIds[i] > colors.Count)
                         throw new ArgumentException("Color IDs must be between 1 and 35.");
-                    if (!SearchProtocol.SupportsColor(this, colors[colorIds[i] - 1]))
-                        throw new ArgumentException("Gray reference colors have no hue or chroma direction. "
-                            + "Remove them from Color IDs or use the Lightness axis.");
+                    if (!SearchProtocol.SupportsColor(colors[colorIds[i] - 1]))
+                        throw new ArgumentException("Gray reference colors have no hue. Remove them from Color IDs.");
                     for (int j = 0; j < i; j++)
                         if (colorIds[j] == colorIds[i])
                             throw new ArgumentException("Color IDs must not repeat.");
@@ -245,11 +236,11 @@ namespace ColorGrain.Search
         public int blockId;
         public int colorId;
         public Vector3 referenceSrgb;
-        // OKLCH axes only, as in the Profiler plan: (L, C, H in radians) and the change per unit of t.
+        // As in the Profiler plan: (L, C, H in radians) and the change per unit of t.
         public Vector3 referenceOklch;
         public Vector3 oklchStep;
-        // Reference radius and gamut interval in units of t: sRGB distance for RGB axes and
-        // local Oklab distance for OKLCH axes.
+        // Reference radius and gamut interval in units of t, the Profiler's Oklab arc length
+        // along the reference's hue circle.
         public float radius;
         public float tMin;
         public float tMax;
@@ -324,7 +315,7 @@ namespace ColorGrain.Search
         public AxisSpace axisSpace;
         public int axisId;
         public string axisName;
-        // RGB axes: direction in sRGB. OKLCH axes: direction in local (hue tangent, chroma, lightness).
+        // Copied from the Profiler's Hue trial. The direction is in local (hue tangent, chroma, lightness).
         public Vector3 axis;
         public Vector3 unitAxis;
         public string offsetModel;
@@ -348,7 +339,8 @@ namespace ColorGrain.Search
 
     public static class SearchProtocol
     {
-        public const int SchemaVersion = 3;
+        public const int SchemaVersion = 4;
+        public const string AxisLabel = "OKLCH Hue";
         public const string ColorTarget = "color";
         public const string SizeTarget = "size";
         public const int RegionColumns = 3;
@@ -376,16 +368,23 @@ namespace ColorGrain.Search
             return fromPlateauEnd <= 0f ? 1f : 1f - Smooth(fromPlateauEnd / target.fallSeconds);
         }
 
+        // IEC 61966-2-1 decoding from gamma-encoded sRGB to linear light, and back.
+        public static float DecodeSrgb(float channel) => channel <= .04045f
+            ? channel / 12.92f : Mathf.Pow((channel + .055f) / 1.055f, 2.4f);
+
+        public static float EncodeSrgb(float linear) => linear <= .0031308f
+            ? linear * 12.92f : 1.055f * Mathf.Pow(linear, 1f / 2.4f) - .055f;
+
         // Mean of the mosaic palette in linear light, so mean adaptation stays close to the Profiler.
         public static Vector3 MeanPaletteSrgb(Vector3[] palette)
         {
             Vector3 sum = Vector3.zero;
             foreach (Vector3 color in palette)
-                sum += new Vector3(StudyProtocol.DecodeSrgb(color.x), StudyProtocol.DecodeSrgb(color.y),
-                    StudyProtocol.DecodeSrgb(color.z));
+                sum += new Vector3(DecodeSrgb(color.x), DecodeSrgb(color.y),
+                    DecodeSrgb(color.z));
             sum /= palette.Length;
-            return new Vector3(StudyProtocol.EncodeSrgb(sum.x), StudyProtocol.EncodeSrgb(sum.y),
-                StudyProtocol.EncodeSrgb(sum.z));
+            return new Vector3(EncodeSrgb(sum.x), EncodeSrgb(sum.y),
+                EncodeSrgb(sum.z));
         }
 
         public static float[] DefaultRadii(SearchSettings settings)
@@ -396,10 +395,8 @@ namespace ColorGrain.Search
             return radii;
         }
 
-        // Hue and chroma have no direction at a gray reference, as in the Profiler's OKLCH plan.
-        public static bool SupportsColor(SearchSettings settings, Vector3 referenceSrgb) =>
-            settings.axisSpace != AxisSpace.Oklch || settings.axisId == OklchProtocol.LightnessAxis
-            || !OklchProtocol.IsNeutral(referenceSrgb);
+        // A gray reference has no hue, as in the Profiler's plan.
+        public static bool SupportsColor(Vector3 referenceSrgb) => !OklchProtocol.IsNeutral(referenceSrgb);
 
         public static int[] SelectedColorIds(SearchSettings settings)
         {
@@ -408,32 +405,15 @@ namespace ColorGrain.Search
             List<Vector3> colors = StudyProtocol.ReferenceColors();
             var supported = new List<int>(colors.Count);
             for (int i = 0; i < colors.Count; i++)
-                if (SupportsColor(settings, colors[i]))
+                if (SupportsColor(colors[i]))
                     supported.Add(i + 1);
             return supported.ToArray();
         }
 
-        public static string AxisLabel(SearchPlan plan) => plan.axisSpace == AxisSpace.Oklch
-            ? $"OKLCH {plan.axisName} (axis {plan.axisId})" : $"RGB axis {plan.axisId}";
-
-        public static string AxisLabel(SearchSettings settings)
-        {
-            if (settings.axisSpace != AxisSpace.Oklch)
-                return $"RGB axis {settings.axisId}";
-            // Color 2 is chromatic, so it has a trial on every OKLCH axis.
-            TrialSpec spec = StudyProtocol.MakeTrial(StudyProtocol.ReferenceColors()[1], 2, settings.axisId, AxisSpace.Oklch);
-            return $"OKLCH {spec.axisName} (axis {settings.axisId})";
-        }
-
         // The color of a disc at a signed multiple of the block's reference radius. This is the
-        // Profiler's comparison color at t = multiple * radius for the same reference and axis.
-        public static Vector3 DiscSrgb(SearchPlan plan, ColorBlock block, float multiple)
-        {
-            float t = multiple * block.radius;
-            return plan.axisSpace == AxisSpace.Oklch
-                ? OklchProtocol.ToSrgb(block.referenceOklch + t * block.oklchStep)
-                : block.referenceSrgb + t * plan.unitAxis;
-        }
+        // Profiler's comparison color at t = multiple * radius for the same reference.
+        public static Vector3 DiscSrgb(ColorBlock block, float multiple) =>
+            OklchProtocol.ToSrgb(block.referenceOklch + multiple * block.radius * block.oklchStep);
 
         public static SearchPlan MakePlan(string participant, string mode, string runId, int runIndex,
             StudySettings study, SearchSettings settings, float[] radii, string radiiSource)
@@ -449,21 +429,17 @@ namespace ColorGrain.Search
 
             int seed = StableSeed(participant + "/search/" + runIndex);
             var random = new SearchRandom(seed);
-            bool oklch = settings.axisSpace == AxisSpace.Oklch;
-            // The axis is the same for every color. Its description comes from the Profiler's trial.
-            TrialSpec axisSpec = StudyProtocol.MakeTrial(colors[colorIds[0] - 1], colorIds[0], settings.axisId,
-                settings.axisSpace);
+            // Every color uses the Profiler's Hue trial. The axis description comes from that trial.
+            TrialSpec axisSpec = OklchProtocol.MakeTrial(colors[colorIds[0] - 1], colorIds[0]);
             var plan = new SearchPlan
             {
                 participantId = participant, dataMode = mode, runId = runId, runIndex = runIndex,
                 createdUtc = StudyProtocol.UtcNow(), applicationVersion = Application.version,
-                viewingDistanceMetres = study.viewingDistanceMetres, axisSpace = settings.axisSpace,
-                axisId = settings.axisId, axisName = oklch ? axisSpec.axisName : "", axis = axisSpec.axis,
+                viewingDistanceMetres = study.viewingDistanceMetres, axisSpace = axisSpec.axisSpace,
+                axisId = axisSpec.axisId, axisName = axisSpec.axisName, axis = axisSpec.axis,
                 unitAxis = axisSpec.unitAxis,
-                offsetModel = oklch
-                    ? "sRGB of referenceOklch + m * R(c) * oklchStep, the Profiler's OKLCH trajectory"
-                    : "c + m * R(c) * u in gamma-encoded sRGB",
-                radiusUnits = oklch ? "local Oklab distance at the reference" : "gamma-encoded sRGB distance",
+                offsetModel = "sRGB of referenceOklch + m * R(c) * oklchStep, the Profiler's OKLCH trajectory",
+                radiusUnits = "local Oklab distance at the reference",
                 paletteId = study.paletteId,
                 targetProfile = settings.Ramp ? "ramp" : "step",
                 backgroundKind = settings.background == SearchBackground.Mosaic ? "mosaic" : "uniform",
@@ -487,7 +463,7 @@ namespace ColorGrain.Search
             var practiceIds = new List<int>();
             foreach (int colorId in colorIds)
             {
-                TrialSpec spec = StudyProtocol.MakeTrial(colors[colorId - 1], colorId, settings.axisId, settings.axisSpace);
+                TrialSpec spec = OklchProtocol.MakeTrial(colors[colorId - 1], colorId);
                 bool fits = true;
                 foreach (float multiple in practiceMultiples)
                     fits &= multiple * radii[colorId - 1] <= settings.gamutFraction * Mathf.Min(spec.tMax, -spec.tMin);
@@ -564,7 +540,7 @@ namespace ColorGrain.Search
             {
                 bool last = i == order.Length - 1 || i == pauseAfterBlock;
                 float end = i == order.Length - 1 ? duration : (i + 1) * blockSeconds;
-                TrialSpec spec = StudyProtocol.MakeTrial(colors[order[i] - 1], order[i], plan.axisId, plan.axisSpace);
+                TrialSpec spec = OklchProtocol.MakeTrial(colors[order[i] - 1], order[i]);
                 phase.blocks[i] = new ColorBlock
                 {
                     blockId = i, colorId = order[i], referenceSrgb = spec.referenceSrgb,
@@ -1146,26 +1122,19 @@ namespace ColorGrain.Search
                 }
             }
 
-            // On its plateau a color target sits at c + m * r * u exactly. On an OKLCH axis the
-            // displayed color, converted back independently, is m * r from the reference along the axis.
+            // On its plateau the displayed color of a color target, converted back independently,
+            // is m * r from the reference along the hue direction.
             foreach (SearchTarget target in phase.targets)
             {
                 if (target.kind != ColorTarget)
                     continue;
                 float t = target.onsetSeconds + target.riseSeconds + .5f * target.holdSeconds;
                 evaluator.Evaluate(t, srgb, diameters);
-                bool hit;
-                if (plan.axisSpace == AxisSpace.Rgb)
-                    hit = (srgb[target.itemId] - (evaluator.BaseSrgb
-                        + target.signedMultiple * evaluator.Radius * plan.unitAxis)).magnitude <= 1e-5f;
-                else if (evaluator.TransitionWeight > 0f)
+                if (evaluator.TransitionWeight > 0f)
                     continue;
-                else
-                {
-                    ColorBlock block = phase.blocks[evaluator.BlockIndex];
-                    hit = OklchOffsetError(block.referenceSrgb, srgb[target.itemId],
-                        target.signedMultiple * block.radius * plan.unitAxis) <= 2e-5;
-                }
+                ColorBlock block = phase.blocks[evaluator.BlockIndex];
+                bool hit = OklchOffsetError(block.referenceSrgb, srgb[target.itemId],
+                    target.signedMultiple * block.radius * plan.unitAxis) <= 2e-5;
                 if (!hit)
                 {
                     failures.Add($"{name}: target {target.targetId} misses its plateau color.");
@@ -1221,7 +1190,7 @@ namespace ColorGrain.Search
                 ? $"ramp targets to {settings.rampMaxMultiple.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} "
                     + $"({shortened} stop at a gamut limit)"
                 : "step targets";
-            return $"{plan.items.Length} discs, {AxisLabel(plan)}, {main.blocks.Length} colors, {profile}, "
+            return $"{plan.items.Length} discs, {AxisLabel}, {main.blocks.Length} colors, {profile}, "
                 + $"{main.targets.Length} targets ({colorTargets} color, {main.targets.Length - colorTargets} size), "
                 + $"{main.exclusions.Length} excluded combinations, {relaxed} relaxed separations, "
                 + $"largest color step {main.worstColorStepSrgb:F2}, break at {main.pauseAtSeconds:F1} s";
@@ -1314,14 +1283,13 @@ namespace ColorGrain.Search
             }
 
             // Between two base colors every disc blends, in sRGB, from its color in this block to its
-            // color in the next one at the same multiple. On an RGB axis this equals
-            // BaseSrgb + multiple * Radius * unitAxis.
+            // color in the next one at the same multiple.
             int clamped = 0;
             for (int i = 0; i < multiples.Length; i++)
             {
-                Vector3 color = SearchProtocol.DiscSrgb(plan, block, multiples[i]);
+                Vector3 color = SearchProtocol.DiscSrgb(block, multiples[i]);
                 if (next != null)
-                    color = Vector3.Lerp(color, SearchProtocol.DiscSrgb(plan, next, multiples[i]), TransitionWeight);
+                    color = Vector3.Lerp(color, SearchProtocol.DiscSrgb(next, multiples[i]), TransitionWeight);
                 for (int channel = 0; channel < 3; channel++)
                     if (color[channel] < 0f || color[channel] > 1f)
                     {

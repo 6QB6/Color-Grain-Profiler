@@ -122,8 +122,8 @@ namespace ColorGrain.Search
             return new Image
             {
                 width = width, height = height, pixels = pixels,
-                meanSrgb = new Vector3(StudyProtocol.EncodeSrgb((float)(sumR * scale)),
-                    StudyProtocol.EncodeSrgb((float)(sumG * scale)), StudyProtocol.EncodeSrgb((float)(sumB * scale)))
+                meanSrgb = new Vector3(SearchProtocol.EncodeSrgb((float)(sumR * scale)),
+                    SearchProtocol.EncodeSrgb((float)(sumG * scale)), SearchProtocol.EncodeSrgb((float)(sumB * scale)))
             };
         }
 
@@ -155,8 +155,8 @@ namespace ColorGrain.Search
             if (samples == 0)
                 return image.meanSrgb;
             sum /= samples;
-            return new Vector3(StudyProtocol.EncodeSrgb(sum.x), StudyProtocol.EncodeSrgb(sum.y),
-                StudyProtocol.EncodeSrgb(sum.z));
+            return new Vector3(SearchProtocol.EncodeSrgb(sum.x), SearchProtocol.EncodeSrgb(sum.y),
+                SearchProtocol.EncodeSrgb(sum.z));
         }
 
         public static SearchBackgroundRecord Describe(Image image, SearchPlan plan)
@@ -178,11 +178,11 @@ namespace ColorGrain.Search
             };
         }
 
-        private static Vector3 Linear(Vector3 srgb) => new Vector3(StudyProtocol.DecodeSrgb(srgb.x),
-            StudyProtocol.DecodeSrgb(srgb.y), StudyProtocol.DecodeSrgb(srgb.z));
+        private static Vector3 Linear(Vector3 srgb) => new Vector3(SearchProtocol.DecodeSrgb(srgb.x),
+            SearchProtocol.DecodeSrgb(srgb.y), SearchProtocol.DecodeSrgb(srgb.z));
 
         private static byte Encode(float linear) =>
-            (byte)Mathf.Clamp(Mathf.RoundToInt(255f * StudyProtocol.EncodeSrgb(linear)), 0, 255);
+            (byte)Mathf.Clamp(Mathf.RoundToInt(255f * SearchProtocol.EncodeSrgb(linear)), 0, 255);
 
         private static uint Hash(uint value)
         {

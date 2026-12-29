@@ -371,8 +371,8 @@ namespace ColorGrain.Search
         private static Vector4 RenderRgb(Vector3 srgb, float alpha)
         {
             if (QualitySettings.activeColorSpace == ColorSpace.Linear)
-                return new Vector4(StudyProtocol.DecodeSrgb(srgb.x), StudyProtocol.DecodeSrgb(srgb.y),
-                    StudyProtocol.DecodeSrgb(srgb.z), alpha);
+                return new Vector4(SearchProtocol.DecodeSrgb(srgb.x), SearchProtocol.DecodeSrgb(srgb.y),
+                    SearchProtocol.DecodeSrgb(srgb.z), alpha);
             return new Vector4(srgb.x, srgb.y, srgb.z, alpha);
         }
     }

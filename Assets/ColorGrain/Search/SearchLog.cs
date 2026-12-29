@@ -11,12 +11,12 @@ namespace ColorGrain.Search
     [Serializable]
     public sealed class ReferenceRadiiFile
     {
-        // "rgb" or "oklch". A file without this field holds RGB radii.
+        // Must be "oklch" and 1: the radii belong to the OKLCH Hue axis.
         public string axisSpace;
         public int axisId;
         public string source;
-        // One radius per reference color, in colorId order: sRGB units for RGB axes, local Oklab
-        // distance for OKLCH axes. Entries of colors the axis does not use are ignored.
+        // One radius per reference color, in colorId order, in Oklab arc length as the Profiler
+        // reports it. The same radii apply to every participant. Entries of the gray colors are ignored.
         public float[] radii;
     }
 
@@ -135,24 +135,23 @@ namespace ColorGrain.Search
             return System.IO.Directory.Exists(search) ? System.IO.Directory.GetDirectories(search).Length + 1 : 1;
         }
 
+        public const string ReferenceRadiiFileName = "reference_radii.json";
+
         public static float[] ReadReferenceRadii(string root, SearchSettings settings, out string source)
         {
-            string path = Path.Combine(root, "reference_radii.json");
+            string path = Path.Combine(root, ReferenceRadiiFileName);
             float[] fallback = SearchProtocol.DefaultRadii(settings);
             source = "default " + settings.DefaultRadius.ToString("R", Invariant) + " for every color";
             if (!File.Exists(path))
                 return fallback;
             ReferenceRadiiFile file = JsonUtility.FromJson<ReferenceRadiiFile>(File.ReadAllText(path, Utf8));
-            string space = settings.axisSpace == AxisSpace.Oklch ? "oklch" : "rgb";
-            string fileSpace = file == null || string.IsNullOrEmpty(file.axisSpace) ? "rgb" : file.axisSpace.ToLowerInvariant();
-            if (file == null || fileSpace != space || file.axisId != settings.axisId || file.radii == null
-                || file.radii.Length != fallback.Length)
-                throw new IOException("reference_radii.json must list 35 radii with axisSpace \"" + space
-                    + "\" and axisId " + settings.axisId + ".");
+            if (file == null || !string.Equals(file.axisSpace, "oklch", StringComparison.OrdinalIgnoreCase)
+                || file.axisId != 1 || file.radii == null || file.radii.Length != fallback.Length)
+                throw new IOException(ReferenceRadiiFileName + " must list 35 radii with axisSpace \"oklch\" and axisId 1.");
             foreach (int colorId in SearchProtocol.SelectedColorIds(settings))
                 if (!(file.radii[colorId - 1] > 0f))
-                    throw new IOException("reference_radii.json contains a radius that is not positive.");
-            source = "reference_radii.json" + (string.IsNullOrEmpty(file.source) ? "" : ": " + file.source);
+                    throw new IOException(ReferenceRadiiFileName + " contains a radius that is not positive.");
+            source = ReferenceRadiiFileName + (string.IsNullOrEmpty(file.source) ? "" : ": " + file.source);
             return file.radii;
         }
 

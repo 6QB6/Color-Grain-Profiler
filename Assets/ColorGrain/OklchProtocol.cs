@@ -5,33 +5,25 @@ namespace ColorGrain
 {
     internal static class OklchProtocol
     {
-        // Local orthonormal coordinates in order: hue tangent, chroma, lightness.
-        private static readonly Vector3[] Axes =
-        {
-            Vector3.right, Vector3.up, Vector3.forward,
-            new Vector3(1, 1, 0), new Vector3(1, 0, 1), new Vector3(0, 1, 1)
-        };
-        private static readonly string[] Names = { "Hue", "Chroma", "Lightness", "H+C", "H+L", "C+L" };
-        public const int AxisCount = 6;
-        public const int LightnessAxis = 3;
+        public const float SearchMultiplier = 1f;
+        public const float SearchGamutFraction = .95f;
+        public const int TrialsPerSession = 10;
 
         public static bool IsNeutral(Vector3 rgb) => rgb.x == rgb.y && rgb.y == rgb.z;
 
-        public static TrialSpec MakeTrial(Vector3 rgb, int colorId, int axisId)
+        public static TrialSpec MakeTrial(Vector3 rgb, int colorId)
         {
-            Vector3 center = FromSrgb(rgb);
-            Vector3 axis = Axes[axisId - 1];
-            Vector3 unit = axis.normalized;
-            if (IsNeutral(rgb) && axisId != LightnessAxis)
-                throw new ArgumentException("Neutral colors support only Lightness.");
+            if (IsNeutral(rgb))
+                throw new ArgumentException("Hue requires a chromatic source and axis 1.");
 
-            // In Oklab, local motion along hue has length C times the change in radians.
-            var step = new Vector3(unit.z, unit.y, unit.x == 0f ? 0f : unit.x / center.y);
+            // Retain the source hue. Signed t is arc length on the fixed Oklab circle.
+            var center = FromSrgb(rgb);
+            var step = new Vector3(0f, 0f, 1f / center.y);
             return new TrialSpec
             {
-                axisSpace = AxisSpace.Oklch, axisName = Names[axisId - 1],
-                colorId = colorId, axisId = axisId, referenceSrgb = rgb,
-                referenceOklch = center, oklchStep = step, axis = axis, unitAxis = unit,
+                axisSpace = AxisSpace.Oklch, axisName = "Hue",
+                colorId = colorId, axisId = 1, referenceSrgb = rgb,
+                referenceOklch = center, oklchStep = step, axis = Vector3.right, unitAxis = Vector3.right,
                 tMin = -FindLimit(center, -step), tMax = FindLimit(center, step)
             };
         }

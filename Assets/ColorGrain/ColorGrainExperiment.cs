@@ -15,7 +15,7 @@ namespace ColorGrain
     [DefaultExecutionOrder(100)]
     public sealed class ColorGrainExperiment : MonoBehaviour
     {
-        private enum Stage { SelectAxisSpace, Participant, Instructions, Align, Trial, Pause, SessionEnd, Complete, Error }
+        private enum Stage { Participant, Instructions, Align, Trial, Pause, SessionEnd, Complete, Error }
         private const string IdCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
         private const string ParticipantInstructions =
             "가운데 원과 바깥 고리를 비교하세요.\n두 색이 확실히 다르게 느껴지는 지점을 찾으세요.";
@@ -42,8 +42,7 @@ namespace ColorGrain
         private Keyboard keyboard;
         private StudyStorage storage;
         private TrialCheckpoint trial;
-        private Stage stage = Stage.SelectAxisSpace;
-        private AxisSpace axisSpace;
+        private Stage stage = Stage.Participant;
         private bool production;
         private bool wasHeadTracked;
         private bool panelPositioned;
@@ -159,7 +158,7 @@ namespace ColorGrain
             bool tracked = !LinuxDesktop && HeadTracked();
             if ((!tracked && storage == null) || (storage != null && !production))
                 FitDesktopView();
-            if (!panelPositioned || ((stage == Stage.SelectAxisSpace || stage == Stage.Participant) && tracked && !wasHeadTracked))
+            if (!panelPositioned || (stage == Stage.Participant && tracked && !wasHeadTracked))
             {
                 panel.Recenter(eyeCamera.transform, Distance);
                 panelPositioned = true;
@@ -185,9 +184,6 @@ namespace ColorGrain
 
             switch (stage)
             {
-                case Stage.SelectAxisSpace:
-                    AxisSpaceScreen(input + KeyboardAxis(false), enter || pressedConfirm, pressedAlignPause);
-                    break;
                 case Stage.Participant:
                     ParticipantScreen(tracked, input, enter, pressedConfirm, pressedAlignPause);
                     break;
@@ -240,28 +236,6 @@ namespace ColorGrain
             }
         }
 
-        private string AxisSpaceLabel => axisSpace == AxisSpace.Oklch ? "OKLCH" : "RGB";
-
-        private void AxisSpaceScreen(float input, bool accept, bool recenter)
-        {
-            if (recenter)
-                panel.Recenter(eyeCamera.transform, Distance);
-            if (input < -.5f)
-                axisSpace = AxisSpace.Rgb;
-            else if (input > .5f)
-                axisSpace = AxisSpace.Oklch;
-            if (accept)
-            {
-                // A held stick should not immediately scroll the participant ID menu.
-                lastMenuDirection = input < -.5f ? -1 : input > .5f ? 1 : 0;
-                nextMenuStep = Time.unscaledTime + .32f;
-                stage = Stage.Participant;
-                return;
-            }
-            string choices = axisSpace == AxisSpace.Rgb ? "[ RGB ]     OKLCH" : "RGB     [ OKLCH ]";
-            Present($"Select color axes\n\n{choices}\n\n←/→ or thumbstick to select\nEnter / {settings.confirmLabel} to confirm");
-        }
-
         private void ParticipantScreen(bool tracked, float input, bool enter, bool pressedConfirm, bool align)
         {
             bool searchAvailable = Search.SceneSwitch.Available(Search.SceneSwitch.SearchScene);
@@ -307,7 +281,7 @@ namespace ColorGrain
             }
 
             string mode = headset ? "VR 본 실험" : CanUseDebug ? "키보드 디버그" : "헤드셋 연결 대기";
-            Present($"참가자 ID  |  {AxisSpaceLabel}  |  {mode}\n{(participantId.Length == 0 ? "_" : participantId)}\n"
+            Present($"참가자 ID  |  OKLCH Hue  |  {mode}\n{(participantId.Length == 0 ? "_" : participantId)}\n"
                 + $"<  {choice}  >\n스틱 좌우  선택   {settings.confirmLabel}  추가 또는 시작\n키보드 입력 후 Enter로 시작"
                 + (searchAvailable ? $"\n{Search.SceneSwitch.Hint}  시선 과제로 전환" : ""),
                 status: CurrentFeedback());
@@ -318,7 +292,7 @@ namespace ColorGrain
             StudyStorage opened = null;
             try
             {
-                opened = new StudyStorage(RootDirectory, participantId, headset ? "study" : "debug", settings, axisSpace);
+                opened = new StudyStorage(RootDirectory, participantId, headset ? "study" : "debug", settings);
                 opened.SaveRun(BuildRunMetadata(headset));
                 storage = opened;
                 production = headset;
@@ -423,6 +397,8 @@ namespace ColorGrain
             float deltaTime = Mathf.Min(Time.unscaledDeltaTime, .10f);
             trial.mosaicSeconds += deltaTime;
             float input = production ? stickValue : KeyboardAxis(true);
+            if (!production)
+                input *= .25f;
             trial.Move(input * settings.adjustmentPerSecond * deltaTime);
             float actualDistance = Vector3.Distance(eyeCamera.transform.position, panel.Transform.position);
 

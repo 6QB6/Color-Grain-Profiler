@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace ColorGrain
 {
-    public enum AxisSpace { Rgb, Oklch }
+    public enum AxisSpace { Oklch = 1 }
 
     [Serializable]
     public sealed class StudySettings
@@ -21,10 +21,6 @@ namespace ColorGrain
         public string confirmLabel = "A";
         public string gamutLabel = "B";
         public string alignPauseLabel = "Y";
-        [Tooltip("RGB axis IDs 1-7 to measure. Leave empty for all seven axes (245 trials).")]
-        public int[] axisIds = new int[0];
-        [Tooltip("OKLCH axis IDs 1-6 (Hue, Chroma, Lightness, H+C, H+L, C+L) to measure. Leave empty for all six (185 trials).")]
-        public int[] oklchAxisIds = new int[0];
         [Min(0f)] public float mosaicCyclesPerSecond = 0.045f;
         public Vector2Int mosaicGrid = new Vector2Int(30, 18);
         public int mosaicSeedSalt = 41167;
@@ -59,40 +55,6 @@ namespace ColorGrain
             foreach (Vector3 color in paletteSrgb)
                 if (!StudyProtocol.InGamut(color))
                     throw new ArgumentException("Palette components must be in gamma-encoded sRGB [0,1].");
-
-            ValidateAxisIds(axisIds, StudyProtocol.Axes.Length, "RGB axis IDs must be between 1 and 7 and must not repeat.");
-            ValidateAxisIds(oklchAxisIds, OklchProtocol.AxisCount,
-                "OKLCH axis IDs must be between 1 and 6 and must not repeat.");
-        }
-
-        private static void ValidateAxisIds(int[] ids, int count, string message)
-        {
-            if (ids == null)
-                return;
-            for (int i = 0; i < ids.Length; i++)
-            {
-                if (ids[i] < 1 || ids[i] > count)
-                    throw new ArgumentException(message);
-                for (int j = 0; j < i; j++)
-                    if (ids[j] == ids[i])
-                        throw new ArgumentException(message);
-            }
-        }
-
-        // The selected axis IDs of a protocol in ascending order. An empty selection means every axis.
-        public int[] SelectedAxisIds(AxisSpace space = AxisSpace.Rgb)
-        {
-            int[] ids = space == AxisSpace.Oklch ? oklchAxisIds : axisIds;
-            if (ids == null || ids.Length == 0)
-            {
-                var all = new int[space == AxisSpace.Oklch ? OklchProtocol.AxisCount : StudyProtocol.Axes.Length];
-                for (int i = 0; i < all.Length; i++)
-                    all[i] = i + 1;
-                return all;
-            }
-            var selected = (int[])ids.Clone();
-            Array.Sort(selected);
-            return selected;
         }
     }
 
@@ -115,8 +77,6 @@ namespace ColorGrain
 
         public Vector3 ComparisonAt(float t)
         {
-            if (axisSpace == AxisSpace.Rgb)
-                return referenceSrgb + t * unitAxis;
             return t == 0f ? referenceSrgb : OklchProtocol.ToSrgb(referenceOklch + t * oklchStep);
         }
     }
@@ -125,12 +85,14 @@ namespace ColorGrain
     public sealed class StudyPlan
     {
         public int schemaVersion = StudyProtocol.SchemaVersion;
+        public float searchMultiplier;
+        public float searchGamutFraction;
         public AxisSpace axisSpace;
         public string participantId;
         public string dataMode;
         public int orderingSeed;
         public int mosaicSeed;
-        public int trialsPerSession = StudyProtocol.TrialsPerSession;
+        public int trialsPerSession = OklchProtocol.TrialsPerSession;
         public int repeatsPerSide = StudyProtocol.RepeatsPerSide;
         public float innerDiameterDegrees = StudyProtocol.InnerDiameterDegrees;
         public float outerDiameterDegrees = StudyProtocol.OuterDiameterDegrees;
@@ -251,7 +213,7 @@ namespace ColorGrain
             {
                 participantId = participantId, dataMode = dataMode, runId = runId,
                 axisSpace = trial.axisSpace, axisName = trial.axisName,
-                comparisonOklch = trial.axisSpace == AxisSpace.Oklch ? trial.referenceOklch + t * trial.oklchStep : Vector3.zero,
+                comparisonOklch = trial.referenceOklch + t * trial.oklchStep,
                 sessionId = trial.sessionId, trialId = trial.trialId,
                 colorId = trial.colorId, axisId = trial.axisId, referenceSrgb = trial.referenceSrgb,
                 axis = trial.axis, unitAxis = trial.unitAxis, eventType = kind, stageIndex = stageIndex,
@@ -265,8 +227,7 @@ namespace ColorGrain
 
     public static class StudyProtocol
     {
-        public const int SchemaVersion = 1;
-        public const int TrialsPerSession = 49;
+        public const int SchemaVersion = 4;
         public const int RepeatsPerSide = 5;
         public const float InnerDiameterDegrees = 5f;
         public const float OuterDiameterDegrees = 10f;
@@ -274,12 +235,6 @@ namespace ColorGrain
         public const float MinimumSignedAdjustment = .001f;
         public const float DistanceToleranceMetres = .05f;
         public const float AlignmentToleranceDegrees = 3f;
-
-        public static readonly Vector3[] Axes =
-        {
-            Vector3.right, Vector3.up, Vector3.forward, new Vector3(1, 1, 1),
-            new Vector3(1, 1, -1), new Vector3(1, -1, 1), new Vector3(-1, 1, 1)
-        };
 
         public static List<Vector3> ReferenceColors()
         {
@@ -297,23 +252,17 @@ namespace ColorGrain
                         colors.Add(new Vector3(red, green, blue));
         }
 
-        public static StudyPlan MakePlan(string participant, string mode, StudySettings settings, AxisSpace space = AxisSpace.Rgb)
+        public static StudyPlan MakePlan(string participant, string mode, StudySettings settings)
         {
             int seed = StableSeed(participant);
             var random = new StableRandom(seed);
             List<Vector3> colors = ReferenceColors();
-            int[] axisIds = settings.SelectedAxisIds(space);
-            var trials = new List<TrialSpec>(colors.Count * axisIds.Length);
+            var trials = new List<TrialSpec>(colors.Count);
             for (int colorId = 0; colorId < colors.Count; colorId++)
             {
                 Vector3 color = colors[colorId];
-                foreach (int axisId in axisIds)
-                {
-                    // Hue and chroma have no direction at a gray reference.
-                    if (space == AxisSpace.Oklch && OklchProtocol.IsNeutral(color) && axisId != OklchProtocol.LightnessAxis)
-                        continue;
-                    trials.Add(MakeTrial(color, colorId + 1, axisId, space));
-                }
+                if (!OklchProtocol.IsNeutral(color))
+                    trials.Add(OklchProtocol.MakeTrial(color, colorId + 1));
             }
 
             for (int i = trials.Count - 1; i > 0; i--)
@@ -324,46 +273,17 @@ namespace ColorGrain
             for (int i = 0; i < trials.Count; i++)
             {
                 trials[i].trialId = i + 1;
-                trials[i].sessionId = i / TrialsPerSession + 1;
+                trials[i].sessionId = i / OklchProtocol.TrialsPerSession + 1;
             }
 
             return new StudyPlan
             {
-                schemaVersion = space == AxisSpace.Oklch ? 2 : SchemaVersion, axisSpace = space,
+                axisSpace = AxisSpace.Oklch,
+                searchMultiplier = OklchProtocol.SearchMultiplier,
+                searchGamutFraction = OklchProtocol.SearchGamutFraction,
                 participantId = participant, dataMode = mode, settings = settings,
                 orderingSeed = seed, mosaicSeed = StableSeed(participant + "/" + settings.mosaicSeedSalt) & 0x00ffffff,
                 createdUtc = UtcNow(), trials = trials.ToArray()
-            };
-        }
-
-        public static TrialSpec MakeTrial(Vector3 color, int colorId, int axisId, AxisSpace space = AxisSpace.Rgb)
-        {
-            if (space == AxisSpace.Oklch)
-                return OklchProtocol.MakeTrial(color, colorId, axisId);
-
-            Vector3 axis = Axes[axisId - 1];
-            Vector3 unit = axis.normalized;
-            float lower = float.NegativeInfinity;
-            float upper = float.PositiveInfinity;
-            for (int channel = 0; channel < 3; channel++)
-            {
-                if (unit[channel] == 0f)
-                    continue;
-                float a = -color[channel] / unit[channel];
-                float b = (1f - color[channel]) / unit[channel];
-                lower = Mathf.Max(lower, Mathf.Min(a, b));
-                upper = Mathf.Min(upper, Mathf.Max(a, b));
-            }
-            // Move an interval endpoint inward only if floating-point arithmetic put it outside RGB.
-            if (!InGamut(color + lower * unit))
-                lower *= .9999999f;
-            if (!InGamut(color + upper * unit))
-                upper *= .9999999f;
-
-            return new TrialSpec
-            {
-                colorId = colorId, axisId = axisId, referenceSrgb = color, axis = axis,
-                unitAxis = unit, tMin = lower, tMax = upper
             };
         }
 
@@ -379,13 +299,6 @@ namespace ColorGrain
             return metres * (Mathf.Tan((innerAngle + OutlineArcminutes / 60f) * Mathf.Deg2Rad)
                 - Mathf.Tan(innerAngle * Mathf.Deg2Rad));
         }
-
-        // IEC 61966-2-1 decoding from gamma-encoded sRGB to linear light.
-        public static float DecodeSrgb(float channel) => channel <= .04045f
-            ? channel / 12.92f : Mathf.Pow((channel + .055f) / 1.055f, 2.4f);
-
-        public static float EncodeSrgb(float linear) => linear <= .0031308f
-            ? linear * 12.92f : 1.055f * Mathf.Pow(linear, 1f / 2.4f) - .055f;
 
         public static string UtcNow() => DateTime.UtcNow.ToString("O");
 

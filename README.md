@@ -1,14 +1,14 @@
 # Color Grain Profiler
 
-This Unity project adapts the color perception experiment by Koenderink, van Doorn, Braun, and Gegenfurtner (2026) to VR. It measures each participant's threshold for a notable qualitative difference (NQD) between a reference color and a comparison color. It supports RGB and OKLCH adjustment protocols. See the Methods section on pages 4–6 and Figure 2 for the original study conditions.
+This Unity project adapts the color perception experiment by Koenderink, van Doorn, Braun, and Gegenfurtner (2026) to VR. It measures each participant's threshold for a notable qualitative difference (NQD) between a reference color and a comparison color. Participants adjust OKLCH Hue. See the Methods section on pages 4–6 and Figure 2 for the original study conditions.
 
 ## Running the experiment
 
 1. Open `Assets/Scenes/ColorGrainExperiment.unity` in Unity **2022.3.62f3** and enter Play mode. `ColorGrainExperiment` is the first scene in the build list. The gaze task lives in `ColorGrainSearch` (see [Gaze search task](#gaze-search-task)). On the participant ID screen, F2 or the left controller's X button switches between the two.
 2. For VR, check that the OpenXR runtime is active, the headset is tracked, and the controller profile supports thumbsticks and buttons. The project uses **URP 14.0.12**, **Linear Color Space**, **Input System 1.14.0**, **XR Management 4.5.1**, **OpenXR 1.14.3**, and **XR Interaction Toolkit 3.1.2**. The scene uses the Starter Assets `XR Origin (XR Rig)` and its tracking inputs. The scene disables rig locomotion, turning, teleportation, and interaction scripts.
-3. On the first screen, select **RGB** or **OKLCH** with ←/→ or the right thumbstick, then press Enter or the confirm button. Enter a participant ID of 1–24 characters. Start with a letter or digit, then use letters, digits, underscores, or hyphens. IDs are saved in uppercase. Select the same protocol and re-enter the same ID in the same data mode to resume.
+3. On the first screen, enter a participant ID of 1–24 characters. Start with a letter or digit, then use letters, digits, underscores, or hyphens. IDs are saved in uppercase. Re-enter the same ID in the same data mode to resume.
 4. After the instructions, face forward and align the panel using the high-contrast screen. Check the distance while holding that position. Confirm when the **thin black outline appears continuous in both eyes**. The panel stays fixed at that position. The researcher can configure viewing distance, input, mosaic settings, and color calibration status and notes in the `Color Grain Experiment` component.
-5. Practice adjusting and recording a response on both sides, then start the main study. Sessions contain up to 49 trials. At the end of a session, quit or start the next one. To resume an existing participant, use the settings from their original run. To collect data with different settings, use a new ID.
+5. Practice adjusting and recording a response on both sides, then start the main study. OKLCH Hue has three sessions of 10 trials each. At the end of a session, quit or start the next one. To resume an existing participant, use the settings from their original run. To collect data with different settings, use a new ID.
 
 ### Controls
 
@@ -33,25 +33,18 @@ In the Editor, the same trial flow runs with keyboard controls when headset trac
 | Viewing conditions | Dark room, calibrated MacBook Liquid Retina XDR display, binocular viewing, and a comfortable reading distance. | Seated viewing with a fixed planar panel, black surroundings, and the same colors rendered to both eyes. Default distance is 1.25 m and the panel spans 26° × 17°. Alignment allows ±5 cm in distance and up to 3° each for panel-normal and gaze offsets. |
 | Stimulus | Adjustable central disk with a 5° diameter, fixed reference ring with a 10° outer diameter, and a 4 arcmin black outline. | Physical disk and ring diameters use `2d·tan(θ/2)`. The outline width is the radial difference between the disk edge and the angle 4 arcmin farther out. The geometry is independent of pixel size. |
 | Mosaic | Dynamic Voronoi mosaic sampled from a distribution of natural surface colors. | A replaceable palette of 16 approximate sRGB colors. The default grid is 30 × 18, and sites move by up to ±0.25 cell widths at 0.045 Hz. Thin, antialiased dark outlines follow the tile boundaries. Each tile blends between two palette colors at 0.035 Hz, with a seeded phase offset so tiles change at different times. The animation phase carries across main trials and excludes time spent in practice or alignment. |
-| Color coordinates | Comparison colors are adjusted and measured in sRGB-encoded RGB coordinates. | Reference colors, calculations, and logs use gamma-encoded sRGB [0,1]. In a Linear project, the CPU decodes IEC sRGB once and passes the values as vectors. The unlit shader writes linear output to the Unity/XR render target. Camera HDR, HDR output, post-processing, MSAA, and dynamic resolution are disabled. |
-| Measurement | Adjust in both directions and go past the NQD before recording five turning points per side. Reference colors and axes are randomized across five sessions. | Alternate between the positive and negative sides. Confirm with a physical button. The default stick speed is 0.10 sRGB units per second, with a dead zone of 0.20. One practice trial records one repetition per side. A participant-specific seed shuffles the main trials, which are split into five groups of 49. |
+| Color coordinates | Comparison colors are adjusted and measured in sRGB-encoded RGB coordinates. | Hue adjustments use OKLCH. Displayed colors are logged in gamma-encoded sRGB [0,1]. In a Linear project, the CPU decodes IEC sRGB once and passes the values as vectors. The unlit shader writes linear output to the Unity/XR render target. Camera HDR, HDR output, post-processing, MSAA, and dynamic resolution are disabled. |
+| Measurement | Adjust in both directions and go past the NQD before recording five turning points per side. Reference colors and axes are randomized across five sessions. | Alternate between the positive and negative sides. Confirm with a physical button. The default stick speed is 0.10 Oklab arc length units per second, with a dead zone of 0.20. One practice trial records one repetition per side. A participant-specific seed shuffles the 30 Hue trials into three sessions of ten. |
 
-The reference colors are the 27 points of `{0.2, 0.5, 0.8}³` and the 8 points of `{0.35, 0.65}³`. The axes are `(1,0,0)`, `(0,1,0)`, `(0,0,1)`, `(1,1,1)`, `(1,1,-1)`, `(1,-1,1)`, and `(-1,1,1)`. With unit vector `u`, the comparison color follows `c(t) = c₀ + t·u`. The app limits the scalar `t` to the intersection of the ranges permitted by all three channels. The participant sees direction cues and progress.
+The reference colors are the 27 points of `{0.2, 0.5, 0.8}³` and the 8 points of `{0.35, 0.65}³`. The participant sees direction cues and progress.
 
 ### OKLCH extension
 
-The OKLCH protocol uses the same 35 sRGB reference colors. The 30 chromatic references use Hue, Chroma, Lightness, H+C, H+L, and C+L. Each of the 5 gray references uses Lightness. This gives 185 trials in four sessions of 49, 49, 49, and 38 trials.
+The profiler measures one participant at a time. It keeps the original BCC color IDs and sRGB references. The five neutral colors have no defined hue. Each of the other 30 colors appears once in three randomized sessions of ten. Each trial starts at the reference. Only the center hue changes, by t / C radians, keeping that reference's own lightness and chroma constant. Adjustment ends at the first sRGB gamut boundary or half turn. A missing side remains censored. Keyboard arrows and A/D use one quarter of the configured speed in Oklab arc length. Angular speed therefore varies with chroma.
 
-At the reference, a hue change in radians contributes `C₀·ΔH` to local Oklab distance. A chroma or lightness change contributes `ΔC` or `ΔL`. For a combined axis, each selected component contributes `t/√2` at the reference. This matches the first-order distance contributions. The rendered color follows the resulting OKLCH trajectory and is converted to sRGB. Adjustment stops at the first detected displayable range boundary, or at the chroma or half-turn hue limit. See the conversion between polar OKLCH and Cartesian Oklab. [W3C CSS Color Module Level 4](https://www.w3.org/TR/css-color-4/#oklch)
+The search multiplier m = 1 applies to the measured radius after profiling. It does not set a response target or limit manual adjustment. For a search stimulus use h + sign * m * R(c) / C in radians. The analysis flags each sign separately at 95% of the available range. Use the opposite sign if needed and omit the stimulus if neither fits. Preserve the measured radius. Inspect ID 7 separately due to its narrow gamut. The pilot value 0.025 is only for checking the search design. The 10-minute gaze task is separate from this profiler.
 
-### Measuring a subset of axes
-
-`Settings → Axis Ids` on the `Color Grain Experiment` component selects which of the seven RGB axes are measured, and `Settings → Oklch Axis Ids` selects which of the six OKLCH axes (1 Hue, 2 Chroma, 3 Lightness, 4 H+C, 5 H+L, 6 C+L). Leave a list empty for the full study in that protocol. Axis and color IDs keep their meaning, and the trial order of the full study is unchanged. The settings are part of the saved plan, so use a new participant ID when you change them.
-
-- RGB with one axis, for example `[7]` for `(-1,1,1)`: 35 trials in a single session of about 40 minutes.
-- OKLCH with `[1]` for Hue: 30 trials in a single session. Gray references have no hue or chroma direction, so they appear only when Lightness is selected.
-
-`direction_summary.csv` and `direction_summary.json` report the measured radii. Ellipsoids need every axis of the protocol and are reported as `insufficient_data` otherwise. In an OKLCH plan without Lightness, `ellipsoids.json` has no entries for the gray references.
+See the conversion between polar OKLCH and Cartesian Oklab. [W3C CSS Color Module Level 4](https://www.w3.org/TR/css-color-4/#oklch)
 
 Set **Mosaic Color Cycles Per Second** on the `Color Grain Experiment` component before opening a participant ID. Use `0` for fixed tile colors. The app records the color rate per run, so keep it consistent across sessions when collecting under the same conditions.
 
@@ -59,7 +52,7 @@ Set **Mosaic Color Cycles Per Second** on the `Color Grain Experiment` component
 
 The Unity Console prints the absolute data path. On Windows, the default is `%USERPROFILE%\AppData\LocalLow\DefaultCompany\ColorGrainProfiler\ColorGrainExperiment`. On other platforms, use `Application.persistentDataPath/ColorGrainExperiment`.
 
-RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch/study/<ID>/` or `oklch/debug/<ID>/`. In OKLCH plans, `referenceOklch` and `oklchStep` use component order `L, C, H` with hue in radians. Response events store both the comparison OKLCH values and the displayed sRGB values.
+OKLCH records use `oklch-bcc-hue/study/<ID>/` or `oklch-bcc-hue/debug/<ID>/`. In OKLCH plans, `referenceOklch` and `oklchStep` use component order `L, C, H` with hue in radians. Response events store both the comparison OKLCH values and the displayed sRGB values.
 
 | File in the participant directory | Contents |
 | --- | --- |
@@ -68,8 +61,9 @@ RGB records use `study/<ID>/` or `debug/<ID>/`. OKLCH records use `oklch/study/<
 | `alignments/*.json` | Target distance, measured center-eye position and panel pose, panel-normal and gaze offsets, estimated thickness in pixels of the 4 arcmin outline, and visibility confirmation. |
 | `trials/trial-NNN.0.json`, `trials/trial-NNN.1.json` | Alternating raw checkpoints for each trial. Use the file with the **highest `revision`** as the complete record. `events` includes the participant, session and trial IDs, reference color, axis and unit vector, side and repetition number, `t`, comparison color, UTC timestamp, gamut contact, and response validity. |
 | `practice/<runId>/` | Separate raw practice logs. Once practice is complete, relaunching with the same ID takes the participant to main-study setup. |
+| `reference_radii.json` (schema 4) | Participant array of 35 absolute Oklab arc lengths, indexed by color ID minus one. IDs 1, 14, 27, 28 and 35 are zero. Pending and censored colors are null. Unity updates this after completed trials. Python regenerates it and adds search.delta_h_radians, plus_allowed and minus_allowed to direction_summary.json for measured colors. |
 | `direction_summary.csv` | Unity export for completed main trials with signed medians, radii, valid counts, and statuses. A median is blank if its side has fewer than five valid responses. The radius is blank when either median is unavailable. |
-| `direction_summary.json`, `ellipsoids.json` | The Python analysis writes these files to the same directory. Statuses identify incomplete data, gamut censoring, and fit failures. |
+| `direction_summary.json`, `ellipsoids.json` (multi-axis only) | The Python analysis writes these files to the same directory. Statuses identify incomplete data, gamut censoring, and fit failures. |
 
 The app saves checkpoints at valid turning points, gamut contacts, explicit missing responses, and pauses. Two alternating save slots and a per-participant write lock prevent duplicate counting of completed trials and confirmed responses on resume. After an abrupt exit, adjustments made since the last save are restored to the most recent checkpoint position.
 
@@ -78,28 +72,25 @@ Use Python 3.10 or later with NumPy. After data collection, exit Play mode or cl
 ```powershell
 python -m pip install numpy
 $root = "$env:USERPROFILE\AppData\LocalLow\DefaultCompany\ColorGrainProfiler\ColorGrainExperiment"
-python Analysis/fit_ellipsoids.py --participant-dir "$root\study\P001"
-python Analysis/fit_ellipsoids.py --participant-dir "$root\debug\CHECK01" --allow-debug
-python Analysis/fit_ellipsoids.py --participant-dir "$root\oklch\study\P001"
+python Analysis/fit_ellipsoids.py --participant-dir "$root\oklch-bcc-hue\debug\CHECK01" --allow-debug
+python Analysis/fit_ellipsoids.py --participant-dir "$root\oklch-bcc-hue\study\P001"
 python Analysis/fit_ellipsoids.py --self-test
 ```
 
-For each axis, the analysis calculates the signed medians `t_plus` and `t_minus` from five valid turning points per side and saves `r = (t_plus - t_minus)/2`. When all seven radii are available, it fits the minimum-volume enclosing ellipsoid of the 14 symmetric endpoints `c₀ ± r·u`. It solves a D-optimal dual problem with the center fixed at `c₀` and checks endpoint containment and the relative gap between the upper and lower volume bounds. The maximum allowed relative volume gap is `2e-6`.
+For each axis, the analysis calculates the signed medians `t_plus` and `t_minus` from five valid turning points per side and saves `r = (t_plus - t_minus)/2`.
 
-`sigma_srgb_squared` stores **Σ** in `(x-c₀)ᵀΣ⁻¹(x-c₀) ≤ 1`, in squared sRGB distance units. The columns of `eigenvectors_columns` correspond to `semiaxis_lengths_srgb` in descending length order. Each result includes counts of input axes, endpoints, and valid turning points, plus a fit status. Insufficient data and failed fits use `null` for the matrix and semiaxis lengths. The analysis preserves each participant's absolute scale. A full study with no censored responses yields **2,450 valid turning points, 245 radii, and 35 ellipsoids**.
-
-For OKLCH, the analysis builds 12 symmetric tangent endpoints from the six measured radii and fits the centered ellipsoid in Cartesian Oklab `(L, a, b)`. The matrix is `sigma_oklab_squared`. The tangent endpoints describe the local fit around the reference. The raw events contain the actual displayed colors along the adjustment paths. Gray references report their signed Lightness limits and radius in `lightness_interval`, with a null ellipsoid matrix. A full OKLCH study with no censored responses yields **1,850 valid turning points, 185 radii, 30 ellipsoids, and 5 Lightness intervals**.
+For OKLCH Hue (schema 4), a complete uncensored run yields **300 valid turning points and 30 Hue radii**. The analysis writes direction_summary.json with signed medians and symmetric radii in Oklab arc length and degrees (t_plus_degrees, t_minus_degrees, r_degrees). One axis cannot determine a 3D ellipsoid. Legacy fixed-circle plans in oklch-hue/ and six-axis plans in oklch/ remain readable by the analysis script and are separate from new runs.
 
 ## Verification
 
-- In Unity, choose **Tools → Color Grain → Verify Protocol and Resume** to check both trial plans, session splits, single-axis plans in both protocols, axis scaling, gamut limits, resume behavior, and duplicate prevention.
+- In Unity, choose **Tools → Color Grain → Verify Protocol and Resume** to check the Hue trial plan, session splits, axis scaling, gamut limits, resume behavior, and duplicate prevention.
 - Choose **Tools → Color Grain → Verify Search Protocol** to check the gaze task schedules. See [Gaze search task](#gaze-search-task).
-- The Python `--self-test` checks synthetic spheres with asymmetric medians, an anisotropic ellipsoid with known semiaxes, duplicate checkpoint slots, gamut censoring, and single-axis plans in both protocols.
+- The Python `--self-test` checks Hue radii, the pilot gamut count and legacy OKLCH analysis.
 - On the target headset, check outline continuity in each eye, estimated outline thickness, panel distance and visual angles, controller mappings, rendered color and luminance, and calibration status. The pixel thickness estimate uses per-eye projection and render target dimensions. Verify the effects of the lenses, foveated rendering, display, and compositor on the device.
 
 ## Gaze search task
 
-`Assets/Scenes/ColorGrainSearch.unity` is a ten-minute visual search task for estimating the Profiler radii from eye movements. It tests one adjustment axis at a time. The default is the OKLCH Hue axis, which pairs with an OKLCH Profiler run limited to Hue (see [Settings](#settings)). The code is in `Assets/ColorGrain/Search/`.
+`Assets/Scenes/ColorGrainSearch.unity` is a ten-minute visual search task for estimating the Profiler radii from eye movements. Its color targets change the OKLCH hue of the reference color and nothing else, which is the adjustment the Profiler measures. The code is in `Assets/ColorGrain/Search/`.
 
 The display is open loop. Nothing on screen reacts to gaze or to buttons while the task runs. The whole stimulus is a function of the saved schedule and the task clock, so every participant with the same schedule sees the same frames.
 
@@ -113,11 +104,11 @@ The participant looks at each target found and pulls a controller trigger once, 
 | Background | Uniform by default: the mean of the 16 mosaic palette colors, averaged in linear light and encoded back to sRGB. A static mosaic of the same palette can be selected instead (see [Background](#background)). |
 | Discs | 60 filled discs with a 2.2° diameter and a 4 arcmin black outline on a hexagonal grid with a 4.4° pitch (rows of 9, 8, 9, 8, 9, 8, 9) and a per-run position jitter of ±0.3°. Discs are always visible. |
 | Geometry | Disc positions use `d·tan(θ)` per axis from the aligned eye position. Disc shape is corrected for oblique viewing so that each disc subtends its nominal angle to within 1% anywhere on the panel. |
-| Colors | Gamma-encoded sRGB, decoded once on the CPU as on the Profiler panel. Every disc shows the Profiler's comparison color at `t = m·R(c)` on the selected axis, where `c` is the current reference color, `R(c)` the reference radius for that color and `m` a signed multiple. On an OKLCH axis this is the sRGB color of `LCH(c) + m·R(c)·step`, with `R(c)` in local Oklab distance. On the Hue axis lightness and chroma stay fixed and the hue angle changes by `m·R(c)/C` radians. On an RGB axis the color is `c + m·R(c)·u` with `R(c)` in sRGB units. |
+| Colors | Gamma-encoded sRGB, decoded once on the CPU as on the Profiler panel. Every disc shows the Profiler's comparison color at `t = m·R(c)`, where `c` is the current reference color, `R(c)` the reference radius for that color and `m` a signed multiple. Lightness and chroma stay fixed and the hue angle changes by `m·R(c)/C` radians. `R(c)` is in the Profiler's unit, Oklab arc length. |
 | Non-target discs | Each disc keeps a fixed multiple drawn from ±0.1, so the array is never perfectly uniform. |
-| Color targets | Ramp targets by default (`Search → Target Profile`). The offset of the target disc grows at a constant rate, on the positive or the negative side, until it is 2.0 times the reference radius from the reference color (`Ramp Max Multiple`). A ramp from zero to 2.0 takes 4 s or 8 s (`Ramp Seconds`), which is 0.5 or 0.25 multiples per second. The target holds its peak for about 2 s (`Ramp Hold Seconds`) and returns over 1 s (smoothstep). With the default OKLCH radius of 0.025 the peak is 0.05 in Oklab distance. Consecutive targets use the two durations in random order, and within a color the two sides alternate for each duration. A new target starts every 1.6 to 2.4 s, so four or five are on screen most of the time. See [Target time course](#target-time-course) for the details and for the earlier step targets. |
+| Color targets | Ramp targets by default (`Search → Target Profile`). The offset of the target disc grows at a constant rate, on the positive or the negative side, until it is 2.0 times the reference radius from the reference color (`Ramp Max Multiple`). A ramp from zero to 2.0 takes 4 s or 8 s (`Ramp Seconds`), which is 0.5 or 0.25 multiples per second. The target holds its peak for about 2 s (`Ramp Hold Seconds`) and returns over 1 s (smoothstep). With the default radius of 0.025 the peak is 0.05 in Oklab arc length. Consecutive targets use the two durations in random order, and within a color the two sides alternate for each duration. A new target starts every 1.6 to 2.4 s, so four or five are on screen most of the time. See [Target time course](#target-time-course) for the details and for the earlier step targets. |
 | Size targets | About 12% of targets grow in diameter instead of changing color, with the same time course as a color target: a ramp to +15% (`Ramp Size Increment`). They measure the perceptual span that does not depend on color. They are spread evenly over the task, one in every stretch of about eight targets. Set `Size Target Fraction` to 0 to leave them out. |
-| Reference colors | The 30 chromatic colors on the default Hue axis, one block of 20 s each. Gray references have no hue or chroma direction and are left out, as in the Profiler's OKLCH plan. The Lightness axis and the RGB axes use all 35 colors in blocks of 600 / 35 ≈ 17.1 s. The base color moves to the next one over the last second of a block. During that second each disc blends in sRGB from its color in this block to its color in the next. The order is a random walk with steps of at most 0.6 sRGB units. |
+| Reference colors | The 30 chromatic colors, one block of 20 s each. Gray references have no hue and are left out, as in the Profiler's plan. The base color moves to the next one over the last second of a block. During that second each disc blends in sRGB from its color in this block to its color in the next. The order is a random walk with steps of at most 0.6 sRGB units. |
 | Break | One planned break on the block boundary nearest 300 s. No target is on screen at the break and the task clock stops during it. |
 | Start and resume | The array fades in from the alignment screen over 1 s. The task clock starts, or resumes, when the fade is complete. `frames.csv` records this as `array_visibility`. |
 | Target placement | At least 6° from targets that are still on screen, never on a disc that changed in the last 6 s, and balanced over a 3 × 2 partition of the panel. |
@@ -131,16 +122,16 @@ The participant looks at each target found and pulls a controller trigger once, 
 
 The settings of one profile do not change the schedules of the other. Step schedules are the same as before the ramp profile was added.
 
-`plan.json` lists the time course of every target: `riseSeconds`, `holdSeconds`, `fallSeconds`, and `rampSeconds` (the nominal duration, zero for a step target). `targets_state.csv` lists what every target shows in every frame (`level`). On a display with 8 bits per channel, 1,423 ramps to 2.0 on the default Hue axis went through 32 to 118 display steps (56 on average), so one display step is at most about 0.06 multiples.
+`plan.json` lists the time course of every target: `riseSeconds`, `holdSeconds`, `fallSeconds`, and `rampSeconds` (the nominal duration, zero for a step target). `targets_state.csv` lists what every target shows in every frame (`level`). On a display with 8 bits per channel, 1,423 ramps to 2.0 went through 32 to 118 display steps (56 on average), so one display step is at most about 0.06 multiples.
 
 #### Gamut limits
 
 The reference radius is never reduced to fit the gamut. Every offset stays within 95% of the gamut limit (`Gamut Fraction`) of the current color and of the neighbor a target fades into.
 
-- **Ramp**: a ramp stops at the limit, rounded down to a thousandth of a multiple, and holds there for the rest of its life. It rises at the same rate as every other ramp of its duration. A side that cannot reach `Ramp Min Peak Multiple` (0.75) gets no targets and is listed under `exclusions` in the plan, and its targets go to the other side. If neither side of a color reaches it, the plan fails its verification and the task does not start. On the Hue axis that happens for color 7 from 0.79 upwards. Of the two sides the one that can rise further at that moment goes first, so a neighbor with a tighter limit shortens as few ramps as possible.
+- **Ramp**: a ramp stops at the limit, rounded down to a thousandth of a multiple, and holds there for the rest of its life. It rises at the same rate as every other ramp of its duration. A side that cannot reach `Ramp Min Peak Multiple` (0.75) gets no targets and is listed under `exclusions` in the plan, and its targets go to the other side. If neither side of a color reaches it, the plan fails its verification and the task does not start. With the default radius that happens for color 7 from 0.79 upwards, and with the default 0.75 once the radius of color 7 exceeds 0.026. Of the two sides the one that can rise further at that moment goes first, so a neighbor with a tighter limit shortens as few ramps as possible.
 - **Step**: an offset beyond the limit is dropped and listed under `exclusions`. The same multiple on the other side then takes its place, so the color still shows that magnitude.
 
-On the Hue axis with the default radius, 22 of the 30 colors reach 2.0 on both sides. The other eight lie near the gamut boundary:
+With the default radius, 22 of the 30 colors reach 2.0 on both sides. The other eight lie near the gamut boundary:
 
 | Color ID | sRGB | Ramp peak + | Ramp peak − | Largest step multiple + | − |
 | --- | --- | --- | --- | --- | --- |
@@ -171,7 +162,7 @@ Sixty default schedules (30 participant IDs, two runs each) were generated outsi
 
 Without size targets the ramp profile gives 289 color targets, 9.6 per color (5 to 12).
 
-Both default radii are placeholders until pilot data exist.
+The default radius is a placeholder until pilot data exist.
 
 ### Found-it response
 
@@ -211,21 +202,20 @@ The pause button (left Y, or R/Esc in debug mode) and loss of headset tracking s
 
 Set these on the `Color Grain Search` component before opening a participant ID.
 
-- `Search → Axis Space` and `Search → Axis Id`: the axis of the color targets. The default is OKLCH with axis 1, Hue. OKLCH axes are 1 Hue, 2 Chroma, 3 Lightness, 4 H+C, 5 H+L and 6 C+L. RGB axes are 1–7 in the order listed above. The participant ID screen shows the selected axis.
-- `Search → Color Ids`: optional subset of reference colors. Blocks stretch to fill the task. The gray references (IDs 1, 14, 27, 28 and 35) are only allowed on the Lightness axis and the RGB axes.
+- `Search → Color Ids`: optional subset of reference colors. Blocks stretch to fill the task. The gray references (IDs 1, 14, 27, 28 and 35) have no hue and cannot be listed.
 - `Search → Background`, `Search → Response Bindings`: see [Background](#background) and [Found-it response](#found-it-response).
 - `Search → Size Target Fraction`: share of targets that change size instead of color, 0.12 by default. With 0 the instruction leaves out the sentence about larger discs.
 - `Search → Target Profile`, `Ramp Seconds`, `Ramp Max Multiple`, `Ramp Hold Seconds`, `Ramp Min Peak Multiple`, `Ramp Size Increment`: see [Target time course](#target-time-course). `Ramp Seconds` takes one to eight different durations. The values 4 s, 8 s and 2 s are provisional.
 - `Search → Neon Host`: IP address of the Neon Companion phone. See below.
-- Reference radii: put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Oklch Reference Radius` (0.025 in Oklab distance) on an OKLCH axis and `Default Reference Radius` (0.06 in sRGB units) on an RGB axis.
+- Reference radii: every participant sees the same radii. Put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Oklch Reference Radius` (0.025 in Oklab arc length).
 
 ```json
 { "axisSpace": "oklch", "axisId": 1, "source": "pilot medians", "radii": [0, 0.024, 0.027] }
 ```
 
-`radii` must hold 35 values in color ID order (the example is shortened). `axisSpace` (`"oklch"` or `"rgb"`, `"rgb"` when absent) and `axisId` must match the settings. Radii are in the Profiler's units for that axis: local Oklab distance on OKLCH axes and sRGB units on RGB axes, which is `r` in `direction_summary.json`. Entries of colors the axis does not use are ignored, so the gray references can be 0 on the Hue axis.
+`radii` must hold 35 values in color ID order (the example is shortened). `axisSpace` must be `"oklch"` and `axisId` must be 1. Radii are in the Profiler's unit, Oklab arc length, which is `r` in `direction_summary.json`. The entries of the gray references are ignored and can be 0. Every other entry must be positive.
 
-To measure the matching ground truth, select **OKLCH** on the Profiler's first screen with `Settings → Oklch Axis Ids` set to `[1]`. That plan has the same 30 colors on the Hue axis in one session, and its comparison color at `t` is the color a disc shows at `m·R(c) = t`.
+The Profiler measures the matching ground truth: the same 30 colors, and its comparison color at `t` is the color a disc shows at `m·R(c) = t`.
 
 Each run of a participant gets the next run index, and the schedule seed is derived from the participant ID and that index. A retest therefore uses a different schedule.
 
@@ -239,13 +229,13 @@ The Neon Companion recording at 200 Hz is the primary gaze record. The app does 
 
 ### Data
 
-Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/` next to the Profiler data.
+Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/` in the Profiler's data root. The Profiler's own records are under `oklch-bcc-hue/` there.
 
 | File | Contents |
 | --- | --- |
-| `plan.json` | All settings, the axis space (`axisSpace` is 0 for RGB and 1 for OKLCH, as in the Profiler plan) and axis, the 60 disc positions in degrees with their background multiples, the background kind and color, the response bindings, the reference radii with their units and source, both phases with their color blocks (reference color, OKLCH reference and step on OKLCH axes, radius and gamut interval) and every target (onset, end, disc, kind, signed multiple or size increment at its peak, rise, hold and fall times, ramp duration), exclusions, and seeds. `targetProfile` is `ramp` or `step`. `schemaVersion` is 3 since the time course is listed with each target. |
+| `plan.json` | All settings, the axis as in the Profiler plan (`axisSpace` 1, `axisId` 1, `axisName` Hue), the 60 disc positions in degrees with their background multiples, the background kind and color, the response bindings, the reference radii with their units and source, both phases with their color blocks (reference color, OKLCH reference and step, radius and gamut interval) and every target (onset, end, disc, kind, signed multiple or size increment at its peak, rise, hold and fall times, ramp duration), exclusions, and seeds. `targetProfile` is `ramp` or `step`. `schemaVersion` is 4 since the task is limited to the Hue axis and the settings no longer name an axis. |
 | `run.json` | Headset, refresh rate, resolution, rendering settings, gaze source, Companion address, calibration notes. |
-| `frames.csv` | One row per frame from the first alignment on: clock, stage, task time, color block, transition weight, base color, radius in the units of the axis, number of targets on screen, array visibility, head pose, eye-to-panel distance. |
+| `frames.csv` | One row per frame from the first alignment on: clock, stage, task time, color block, transition weight, base color, radius, number of targets on screen, array visibility, head pose, eye-to-panel distance. |
 | `targets_state.csv` | One row per frame and target on screen with the envelope weight and `level`: the signed multiple of the target's disc in that frame for a color target, or the fractional diameter increase for a size target. |
 | `responses.csv` | One row per found-it press during practice and the main task: frame, clock, the Input System time stamp, the control that was pressed, phase, task time, color block, transition weight, array visibility, and the IDs of the targets on screen (`target_ids`, joined with a vertical bar). |
 | `background.json` | Only with the mosaic: grid, seed, border settings, texture size, the mean color of the pattern, and its mean color in a ring around each disc (from the outline of the largest disc to 1.1° beyond). |
@@ -259,7 +249,7 @@ Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/
 
 ### Verification
 
-- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes in both spaces and checks disc spacing, block timing, target separation and reuse, sign and region balance, that a color shows every step multiple before one repeats, that ramp targets rise linearly at the rate of their duration, stop at the gamut limit and use every duration equally often, that the two profiles leave each other's schedules alone, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal the Profiler's comparison color at `t = m·R`, that the same seed reproduces a schedule, that out-of-gamut offsets are excluded, that the background and response settings leave the schedule unchanged, and that the mosaic is deterministic with a mean close to the uniform background.
+- **Tools → Color Grain → Verify Search Protocol** builds ramp and step schedules for several participants and runs and checks disc spacing, block timing, target separation and reuse, sign and region balance, that a color shows every step multiple before one repeats, that ramp targets rise linearly at the rate of their duration, stop at the gamut limit and use every duration equally often, that the two profiles leave each other's schedules alone, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal the comparison color of the Profiler's own plan at `t = m·R`, that the same seed reproduces a schedule, that larger radii exclude more out-of-gamut offsets, that the background and response settings leave the schedule unchanged, and that the mosaic is deterministic with a mean close to the uniform background.
 - The same checks run on the actual plan every time a participant is opened.
 
 Check on the headset, because none of this can be verified in the Editor:
