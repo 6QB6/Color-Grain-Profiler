@@ -135,7 +135,11 @@ namespace ColorGrain.Search
             return System.IO.Directory.Exists(search) ? System.IO.Directory.GetDirectories(search).Length + 1 : 1;
         }
 
-        public const string ReferenceRadiiFileName = "reference_radii.json";
+        // The task shows every participant the same radii. They come from this file in the data root,
+        // which is separate from the reference_radii.json the Profiler writes for each participant.
+        public const string ReferenceRadiiFileName = "search_reference_radii.json";
+        // The name this file had before the Profiler began to write its own reference_radii.json.
+        private const string FormerReferenceRadiiFileName = "reference_radii.json";
 
         public static float[] ReadReferenceRadii(string root, SearchSettings settings, out string source)
         {
@@ -143,7 +147,13 @@ namespace ColorGrain.Search
             float[] fallback = SearchProtocol.DefaultRadii(settings);
             source = "default " + settings.DefaultRadius.ToString("R", Invariant) + " for every color";
             if (!File.Exists(path))
+            {
+                // A file under the former name must not be skipped silently in favor of the default.
+                if (File.Exists(Path.Combine(root, FormerReferenceRadiiFileName)))
+                    throw new IOException(FormerReferenceRadiiFileName + " in the data root is no longer read. "
+                        + "Rename it to " + ReferenceRadiiFileName + " or remove it.");
                 return fallback;
+            }
             ReferenceRadiiFile file = JsonUtility.FromJson<ReferenceRadiiFile>(File.ReadAllText(path, Utf8));
             if (file == null || !string.Equals(file.axisSpace, "oklch", StringComparison.OrdinalIgnoreCase)
                 || file.axisId != 1 || file.radii == null || file.radii.Length != fallback.Length)

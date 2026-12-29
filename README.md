@@ -207,13 +207,15 @@ Set these on the `Color Grain Search` component before opening a participant ID.
 - `Search → Size Target Fraction`: share of targets that change size instead of color, 0.12 by default. With 0 the instruction leaves out the sentence about larger discs.
 - `Search → Target Profile`, `Ramp Seconds`, `Ramp Max Multiple`, `Ramp Hold Seconds`, `Ramp Min Peak Multiple`, `Ramp Size Increment`: see [Target time course](#target-time-course). `Ramp Seconds` takes one to eight different durations. The values 4 s, 8 s and 2 s are provisional.
 - `Search → Neon Host`: IP address of the Neon Companion phone. See below.
-- Reference radii: every participant sees the same radii. Put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Oklch Reference Radius` (0.025 in Oklab arc length).
+- Reference radii: every participant sees the same radii. Put `search_reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Oklch Reference Radius` (0.025 in Oklab arc length).
 
 ```json
 { "axisSpace": "oklch", "axisId": 1, "source": "pilot medians", "radii": [0, 0.024, 0.027] }
 ```
 
 `radii` must hold 35 values in color ID order (the example is shortened). `axisSpace` must be `"oklch"` and `axisId` must be 1. Radii are in the Profiler's unit, Oklab arc length, which is `r` in `direction_summary.json`. The entries of the gray references are ignored and can be 0. Every other entry must be positive.
+
+This file is separate from the `reference_radii.json` that the Profiler writes for each participant under `oklch-bcc-hue/`. That file holds one participant's own radii as a bare array. The task reads neither it nor the `search` entries of `direction_summary.json`, so a participant's own radius never sets the targets. To use measured radii, combine the participants' values into one radius per color, for example the median, and write them to `search_reference_radii.json`. A `reference_radii.json` in the data root, the name this file had in earlier versions, stops the task with a request to rename it.
 
 The Profiler measures the matching ground truth: the same 30 colors, and its comparison color at `t` is the color a disc shows at `m·R(c) = t`.
 

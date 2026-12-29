@@ -47,7 +47,7 @@ namespace ColorGrain.Search
         [Tooltip("Non-target discs keep a fixed offset drawn from +/- this multiple.")]
         public float backgroundMultipleRange = .1f;
         [Tooltip("Reference radius in Oklab arc length for every color and every participant when "
-            + "reference_radii.json is absent.")]
+            + "search_reference_radii.json is absent.")]
         public float defaultOklchReferenceRadius = .025f;
         [Range(.1f, 1f)] public float gamutFraction = .95f;
 
