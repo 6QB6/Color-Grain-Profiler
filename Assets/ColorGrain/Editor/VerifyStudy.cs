@@ -16,29 +16,11 @@ namespace ColorGrain.Editor
             settings.Validate();
             List<Vector3> colors = StudyProtocol.ReferenceColors();
             Check(colors.Count == 35 && colors.Distinct().Count() == 35, "35 unique BCC colors");
-            StudyPlan plan = StudyProtocol.MakePlan("VERIFY", "debug", settings);
-            Check(plan.trials.Length == 245
-                && plan.trials.Select(trial => (trial.colorId, trial.axisId)).Distinct().Count() == 245,
-                "Every color/axis pair appears once");
-            Check(plan.trials.GroupBy(trial => trial.sessionId).Count() == 5
-                && plan.trials.GroupBy(trial => trial.sessionId).All(group => group.Count() == 49),
-                "Five sessions of 49 trials");
-            foreach (TrialSpec trial in plan.trials)
-            {
-                const float t = .10f;
-                Vector3 displacement = trial.referenceSrgb + t * trial.unitAxis - trial.referenceSrgb;
-                Check(Mathf.Abs(displacement.magnitude - t) < .000001f, "Scalar t equals sRGB movement");
-                Check(StudyProtocol.InGamut(trial.referenceSrgb + trial.tMin * trial.unitAxis)
-                    && StudyProtocol.InGamut(trial.referenceSrgb + trial.tMax * trial.unitAxis),
-                    "Scalar gamut endpoints stay in gamut");
-            }
-
             string root = Path.Combine(Path.GetTempPath(), "color-grain-verification-" + Guid.NewGuid().ToString("N"));
             try
             {
-                VerifyResume(root, settings, AxisSpace.Rgb);
                 VerifyOklch(settings);
-                VerifyResume(root, settings, AxisSpace.Oklch);
+                VerifyResume(root, settings);
                 VerifyCensoring();
             }
             finally
@@ -46,12 +28,12 @@ namespace ColorGrain.Editor
                 if (Directory.Exists(root))
                     Directory.Delete(root, true);
             }
-            Debug.Log("Color Grain verification passed for RGB and OKLCH trial plans, gamut, resume and censoring.");
+            Debug.Log("Color Grain verification passed for the OKLCH Hue plan, gamut, resume and censoring.");
         }
 
         private static void VerifyOklch(StudySettings settings)
         {
-            StudyPlan plan = StudyProtocol.MakePlan("VERIFY", "debug", settings, AxisSpace.Oklch);
+            StudyPlan plan = StudyProtocol.MakePlan("VERIFY", "debug", settings);
             Check(plan.trials.Length == 30 && plan.SessionCount == 3
                 && plan.trials.GroupBy(t => t.sessionId).All(g => g.Count() == 10),
                 "OKLCH session sizes");
@@ -84,10 +66,10 @@ namespace ColorGrain.Editor
             }
         }
 
-        private static void VerifyResume(string root, StudySettings settings, AxisSpace space)
+        private static void VerifyResume(string root, StudySettings settings)
         {
             TrialSpec[] order;
-            using (var store = new StudyStorage(root, "VERIFY", "debug", settings, space))
+            using (var store = new StudyStorage(root, "VERIFY", "debug", settings))
             {
                 order = store.Plan.trials;
                 var practice = store.BeginPractice();
@@ -105,7 +87,7 @@ namespace ColorGrain.Editor
                 }
             }
 
-            using (var store = new StudyStorage(root, "VERIFY", "debug", settings, space))
+            using (var store = new StudyStorage(root, "VERIFY", "debug", settings))
             {
                 Check(store.Plan.trials.Select(trial => (trial.colorId, trial.axisId))
                     .SequenceEqual(order.Select(trial => (trial.colorId, trial.axisId))), "Order survives restart");
@@ -121,12 +103,11 @@ namespace ColorGrain.Editor
                     "Exactly ten valid turning points advance once");
             }
 
-            using (var store = new StudyStorage(root, "VERIFY", "debug", settings, space))
+            using (var store = new StudyStorage(root, "VERIFY", "debug", settings))
                 Check(store.FirstUnfinished == 1 && store.GetOrBeginMain(1).t == 0f
                     && store.GetOrBeginMain(1).events.Count == 0 && store.PracticeComplete,
                     "Completed trial stays committed and next trial starts at the reference");
-            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch-bcc-hue") : root;
-            if (space == AxisSpace.Oklch)
+            string protocolRoot = Path.Combine(root, "oklch-bcc-hue");
             {
                 string path = Path.Combine(protocolRoot, "debug", "VERIFY", "reference_radii.json");
                 string[] slots = File.ReadAllText(path).Trim('[', ']').Split(',');
@@ -143,7 +124,7 @@ namespace ColorGrain.Editor
         {
             var checkpoint = new TrialCheckpoint
             {
-                trial = StudyProtocol.MakeTrial(Vector3.one * .5f, 1, 4),
+                trial = StudyProtocol.MakePlan("VERIFY", "debug", new StudySettings()).trials.Single(t => t.colorId == 7),
                 repeatsPerSide = 1, participantId = "VERIFY", dataMode = "debug"
             };
             Accept(checkpoint);

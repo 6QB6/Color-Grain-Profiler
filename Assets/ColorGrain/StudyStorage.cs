@@ -76,7 +76,7 @@ namespace ColorGrain
         public bool HasMainProgress => FirstUnfinished > 0 || main[0] != null;
         public int FirstUnfinished { get; private set; }
 
-        public StudyStorage(string root, string participant, string mode, StudySettings settings, AxisSpace space = AxisSpace.Rgb)
+        public StudyStorage(string root, string participant, string mode, StudySettings settings)
         {
             if (!Regex.IsMatch(participant, @"\A[A-Z0-9][A-Z0-9_-]{0,23}\z", RegexOptions.CultureInvariant)
                 || Regex.IsMatch(participant, @"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])\z"))
@@ -84,7 +84,7 @@ namespace ColorGrain
             if (mode != "study" && mode != "debug")
                 throw new ArgumentException("Unknown data mode.");
 
-            string protocolRoot = space == AxisSpace.Oklch ? Path.Combine(root, "oklch-bcc-hue") : root;
+            string protocolRoot = Path.Combine(root, "oklch-bcc-hue");
             participantDirectory = Path.Combine(protocolRoot, mode, participant);
             Directory.CreateDirectory(participantDirectory);
             participantLock = new FileStream(Path.Combine(participantDirectory, "participant.lock"),
@@ -92,7 +92,7 @@ namespace ColorGrain
             try
             {
                 string planPath = Path.Combine(participantDirectory, "plan.json");
-                StudyPlan expected = StudyProtocol.MakePlan(participant, mode, settings, space);
+                StudyPlan expected = StudyProtocol.MakePlan(participant, mode, settings);
                 if (File.Exists(planPath))
                 {
                     Plan = ReadJson<StudyPlan>(planPath);
@@ -144,7 +144,7 @@ namespace ColorGrain
 
         public TrialCheckpoint BeginPractice()
         {
-            return NewCheckpoint(StudyProtocol.MakeTrial(new Vector3(.45f, .53f, .42f), 0, Plan.axisSpace == AxisSpace.Oklch ? 1 : 4, Plan.axisSpace),
+            return NewCheckpoint(OklchProtocol.MakeTrial(new Vector3(.45f, .53f, .42f), 0),
                 "practice", 1);
         }
 
@@ -246,17 +246,10 @@ namespace ColorGrain
 
         private void ExportDirections()
         {
-            bool oklch = Plan.axisSpace == AxisSpace.Oklch;
             // Indexed by original BCC ID minus one. Only achromatic entries are zero.
-            string[] radii = null;
-            if (oklch)
-            {
-                var sources = StudyProtocol.ReferenceColors();
-                radii = sources.ConvertAll(c => OklchProtocol.IsNeutral(c) ? "0" : "null").ToArray();
-            }
-            var csv = new StringBuilder("participant_id,session_id,trial_id,color_id,axis_id,");
-            if (oklch)
-                csv.Append("axis_name,");
+            var sources = StudyProtocol.ReferenceColors();
+            var radii = sources.ConvertAll(c => OklchProtocol.IsNeutral(c) ? "0" : "null").ToArray();
+            var csv = new StringBuilder("participant_id,session_id,trial_id,color_id,axis_id,axis_name,");
             csv.Append("n_plus,n_minus,t_plus,t_minus,r,status\n");
             foreach (TrialCheckpoint checkpoint in main)
             {
@@ -272,21 +265,19 @@ namespace ColorGrain
                 float tPlus = plus.Count == Plan.repeatsPerSide ? Median(plus) : 0f;
                 float tMinus = minus.Count == Plan.repeatsPerSide ? Median(minus) : 0f;
                 TrialSpec trial = checkpoint.trial;
-                if (oklch && ok)
+                if (ok)
                     radii[trial.colorId - 1] = Format((tPlus - tMinus) * .5f);
                 csv.Append(Plan.participantId).Append(',').Append(trial.sessionId).Append(',').Append(trial.trialId)
-                    .Append(',').Append(trial.colorId).Append(',').Append(trial.axisId).Append(',');
-                if (oklch)
-                    csv.Append(trial.axisName).Append(',');
+                    .Append(',').Append(trial.colorId).Append(',').Append(trial.axisId).Append(',')
+                    .Append(trial.axisName).Append(',');
                 csv.Append(plus.Count).Append(',').Append(minus.Count).Append(',')
                     .Append(plus.Count == Plan.repeatsPerSide ? Format(tPlus) : "").Append(',')
                     .Append(minus.Count == Plan.repeatsPerSide ? Format(tMinus) : "").Append(',')
                     .Append(ok ? Format((tPlus - tMinus) * .5f) : "").Append(',')
                     .Append(ok ? "ok\n" : "insufficient_valid_turning_points\n");
             }
-            if (oklch)
-                Commit(Path.Combine(participantDirectory, "reference_radii.json"),
-                    "[" + string.Join(",", radii) + "]", true);
+            Commit(Path.Combine(participantDirectory, "reference_radii.json"),
+                "[" + string.Join(",", radii) + "]", true);
             // This is a derived export and is rebuilt from the committed checkpoints on every open.
             Commit(Path.Combine(participantDirectory, "direction_summary.csv"), csv.ToString(), true);
         }

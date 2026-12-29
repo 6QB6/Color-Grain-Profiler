@@ -8,13 +8,12 @@ namespace ColorGrain
         public const float SearchMultiplier = 1f;
         public const float SearchGamutFraction = .95f;
         public const int TrialsPerSession = 10;
-        public const int AxisCount = 1;
 
         public static bool IsNeutral(Vector3 rgb) => rgb.x == rgb.y && rgb.y == rgb.z;
 
-        public static TrialSpec MakeTrial(Vector3 rgb, int colorId, int axisId)
+        public static TrialSpec MakeTrial(Vector3 rgb, int colorId)
         {
-            if (axisId != 1 || IsNeutral(rgb))
+            if (IsNeutral(rgb))
                 throw new ArgumentException("Hue requires a chromatic source and axis 1.");
 
             // Retain the source hue. Signed t is arc length on the fixed Oklab circle.
@@ -23,7 +22,7 @@ namespace ColorGrain
             return new TrialSpec
             {
                 axisSpace = AxisSpace.Oklch, axisName = "Hue",
-                colorId = colorId, axisId = axisId, referenceSrgb = rgb,
+                colorId = colorId, axisId = 1, referenceSrgb = rgb,
                 referenceOklch = center, oklchStep = step, axis = Vector3.right, unitAxis = Vector3.right,
                 tMin = -FindLimit(center, -step), tMax = FindLimit(center, step)
             };
