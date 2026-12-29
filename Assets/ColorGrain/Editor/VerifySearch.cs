@@ -81,6 +81,44 @@ namespace ColorGrain.Editor
                 repeatSettings, SearchProtocol.DefaultRadii(repeatSettings), "default");
             Check(Signature(first) != Signature(retest), "A retest run gets a different schedule");
 
+            // The background and the found-it response never change the schedule.
+            var patterned = new SearchSettings
+            {
+                axisSpace = first.axisSpace, axisId = first.axisId, background = SearchBackground.Mosaic,
+                responseBindings = new string[0]
+            };
+            SearchPlan mosaicPlan = SearchProtocol.MakePlan(first.participantId, "debug", "verify", first.runIndex, study,
+                patterned, SearchProtocol.DefaultRadii(patterned), "default");
+            Check(Signature(first) == Signature(mosaicPlan), "The background and response settings leave the schedule alone");
+            Check(first.backgroundKind == "uniform" && mosaicPlan.backgroundKind == "mosaic"
+                && first.responseBindings.Length == 2 && mosaicPlan.responseBindings.Length == 0,
+                "The plan records its background and response bindings");
+
+            // The mosaic is deterministic and its mean stays close to the uniform background.
+            SearchMosaic.Image mosaic = SearchMosaic.Render(patterned, study.paletteSrgb, study.viewingDistanceMetres);
+            SearchMosaic.Image mosaicAgain = SearchMosaic.Render(patterned, study.paletteSrgb, study.viewingDistanceMetres);
+            Check(mosaic.pixels.Length == mosaic.width * mosaic.height && mosaic.width == patterned.mosaicTextureWidth,
+                "The mosaic fills its texture");
+            bool sameMosaic = true;
+            for (int i = 0; i < mosaic.pixels.Length && sameMosaic; i += 97)
+                sameMosaic = mosaic.pixels[i].r == mosaicAgain.pixels[i].r && mosaic.pixels[i].g == mosaicAgain.pixels[i].g
+                    && mosaic.pixels[i].b == mosaicAgain.pixels[i].b;
+            Check(sameMosaic, "The mosaic is the same on every render");
+            Check((mosaic.meanSrgb - mosaicPlan.backgroundSrgb).magnitude < .06f,
+                "The mosaic mean is close to the uniform background");
+            SearchBackgroundRecord record = SearchMosaic.Describe(mosaic, mosaicPlan);
+            Check(record.itemSurroundSrgb.Length == mosaicPlan.items.Length, "Every disc has a recorded surround");
+            bool rejectedGrid = false;
+            try
+            {
+                new SearchSettings { mosaicGrid = new Vector2Int(1, 26) }.Validate();
+            }
+            catch (ArgumentException)
+            {
+                rejectedGrid = true;
+            }
+            Check(rejectedGrid, "A mosaic grid with one column is rejected");
+
             // Large radii must be handled by exclusions and never by leaving the gamut.
             var wide = new SearchSettings { axisSpace = AxisSpace.Rgb, axisId = 7 };
             float[] radii = Enumerable.Repeat(.3f, 35).ToArray();

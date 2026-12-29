@@ -14,6 +14,7 @@ namespace ColorGrain.Search
 {
     // Ten-minute open-loop color foraging task. The display never reacts to gaze or to
     // buttons while the task runs: everything on screen is a function of the task clock.
+    // The participant's found-it press is only recorded.
     [DefaultExecutionOrder(100)]
     public sealed class ColorGrainSearch : MonoBehaviour
     {
@@ -25,11 +26,18 @@ namespace ColorGrain.Search
         private enum Step { PreValidation, PreHeadSync, Practice, Main, PostValidation, PostHeadSync, Done }
 
         private const string IdCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
-        private const string TaskInstructions =
-            "원들 가운데 색이 조금 다른 원이 몇 개씩 숨어 있습니다.\n"
-            + "찾는 대로 잠깐 바라보고 다음 것을 찾으세요.\n"
-            + "가끔은 색이 아니라 크기가 다른 원도 있습니다.\n"
-            + "버튼은 누르지 않습니다.";
+        private const string LookInstructions =
+            "화면에는 여러 개의 원이 나타납니다.\n"
+            + "주변과 색이 조금 다른 원을 찾아주세요.\n";
+        private const string ResponseInstructions =
+            "찾으면 그 원을 잠깐 바라보면서\n"
+            + "조준 없이 컨트롤러 트리거를 한 번 당기고 다음 원을 찾아주세요.\n";
+        private const string NoResponseInstructions =
+            "찾으면 그 원을 잠깐 바라보고 다음 원을 찾아주세요.\n"
+            + "버튼은 누르지 않습니다.\n";
+        private const string SearchInstructions =
+            "가끔은 색이 아니라 크기가 조금 큰 원도 있습니다.\n"
+            + "화면 전체를 자유롭게 탐색해주세요.";
         private static readonly Vector3 AlignmentBackground = new Vector3(.16f, .16f, .16f);
         private static readonly string[] StageNames = Enum.GetNames(typeof(Stage));
         private static readonly string[] StepNames = Enum.GetNames(typeof(Step));
@@ -52,12 +60,14 @@ namespace ColorGrain.Search
         private InputAction stick;
         private InputAction confirm;
         private InputAction alignPause;
+        private InputAction response;
         private Keyboard keyboard;
         private SearchLog log;
         private NeonRemote neon;
         private SearchPlan plan;
         private SearchPhasePlan phase;
         private SearchEvaluator evaluator;
+        private SearchMosaic.Image mosaic;
         private Vector3[] itemSrgb;
         private float[] itemDiameters;
         private Stage stage = Stage.Participant;
@@ -102,6 +112,7 @@ namespace ColorGrain.Search
         private int clampedFrames;
         private int gazeSamples;
         private int clockSamples;
+        private int responses;
 
         private static bool LinuxDesktop => Application.platform == RuntimePlatform.LinuxEditor
             || Application.platform == RuntimePlatform.LinuxPlayer;
@@ -118,6 +129,8 @@ namespace ColorGrain.Search
         private float Distance => settings.viewingDistanceMetres;
         private string RootDirectory => Path.Combine(Application.persistentDataPath, "ColorGrainExperiment");
         private string ConfirmHint => production ? settings.confirmLabel : "Enter";
+        private string TaskInstructions => LookInstructions
+            + (search.responseBindings.Length > 0 ? ResponseInstructions : NoResponseInstructions) + SearchInstructions;
         private string AlignHint => production ? settings.alignPauseLabel : "R";
 
         private void Awake()
@@ -137,6 +150,18 @@ namespace ColorGrain.Search
                 stick = CreateAction("Select character", InputActionType.Value, settings.stickBinding, "Axis");
                 confirm = CreateAction("Confirm", InputActionType.Button, settings.confirmBinding, "Button");
                 alignPause = CreateAction("Align or pause", InputActionType.Button, settings.alignPauseBinding, "Button");
+                if (search.responseBindings.Length > 0)
+                {
+                    response = new InputAction("Found target", InputActionType.Button, expectedControlType: "Button");
+                    foreach (string binding in search.responseBindings)
+                        response.AddBinding(binding);
+                    response.Enable();
+                }
+                if (search.background == SearchBackground.Mosaic)
+                {
+                    mosaic = SearchMosaic.Render(search, settings.paletteSrgb, Distance);
+                    panel.SetMosaic(mosaic);
+                }
                 if (gazeSource == null)
                     gazeSource = FindObjectOfType<GazeSource>();
                 if (gazeSource != null)
@@ -227,6 +252,11 @@ namespace ColorGrain.Search
             bool pressedAlignPause = (!LinuxDesktop && alignPause.WasPressedThisFrame())
                 || (debugKeys && keyboard != null && (keyboard.escapeKey.wasPressedThisFrame || keyboard.rKey.wasPressedThisFrame));
             bool accept = pressedConfirm || enter;
+            // The found-it press. Space stands in for the trigger in keyboard debugging.
+            bool pressedResponse = response != null && ((!LinuxDesktop && response.WasPressedThisFrame())
+                || (debugKeys && keyboard != null && keyboard.spaceKey.wasPressedThisFrame));
+            // A phase can end during this frame, so remember which one the press belongs to.
+            SearchPhasePlan pressedIn = pressedResponse && stage == Stage.Task ? phase : null;
 
             bool running = stage == Stage.Align || stage == Stage.Validation || stage == Stage.HeadSync
                 || stage == Stage.Task;
@@ -303,6 +333,8 @@ namespace ColorGrain.Search
             panel.Apply();
             if (log == null || stage == Stage.Participant || stage == Stage.Error)
                 return;
+            if (pressedIn != null)
+                LogResponse(now, pressedIn);
             LogFrame(now, deltaMs);
             if (now >= nextFlushMs)
             {
@@ -390,6 +422,8 @@ namespace ColorGrain.Search
                     search.validationDotDegrees);
                 if (!production)
                     eyeCamera.GetUniversalAdditionalCameraData().allowXRRendering = false;
+                if (mosaic != null)
+                    log.WriteJson("background.json", SearchMosaic.Describe(mosaic, plan));
                 log.Event(Time.frameCount, "plan", SearchProtocol.Summary(plan));
                 Debug.Log("ColorGrainSearch plan: " + SearchProtocol.Summary(plan));
                 nextFlushMs = SearchClock.UnixMs + 1000.0 * search.flushIntervalSeconds;
@@ -701,7 +735,9 @@ namespace ColorGrain.Search
 
             taskSeconds = seconds;
             evaluator.Evaluate((float)seconds, itemSrgb, itemDiameters);
-            panel.ShowStimulus(Vector3.Lerp(AlignmentBackground, plan.backgroundSrgb, visibility), "");
+            // With the mosaic option the pattern fades in together with the discs.
+            panel.ShowStimulus(Vector3.Lerp(AlignmentBackground, plan.backgroundSrgb, visibility), "",
+                mosaic != null ? visibility : 0f);
             panel.SetItems(itemSrgb, itemDiameters, visibility);
             panel.SetMarker(-1, 0f);
             arrayVisibility = visibility;
@@ -753,6 +789,21 @@ namespace ColorGrain.Search
             loggedFrames++;
         }
 
+        // Records a found-it press. Nothing on screen changes. The press is not aimed, so the
+        // analysis assigns it to whatever the participant was looking at.
+        private void LogResponse(double now, SearchPhasePlan pressedIn)
+        {
+            bool inTask = stage == Stage.Task && evaluator != null && phase == pressedIn;
+            InputControl control = response.activeControl;
+            log.Response(Time.frameCount, now, Time.realtimeSinceStartupAsDouble,
+                control != null ? control.device.lastUpdateTime : -1.0,
+                control != null ? control.path : "keyboard", pressedIn.phase, taskSeconds,
+                inTask ? evaluator : null, inTask ? phase.blocks[evaluator.BlockIndex].colorId : 0,
+                inTask ? arrayVisibility : 0f);
+            neon?.SendEvent("cgs.response");
+            responses++;
+        }
+
         private void OnGaze(GazeSource.Sample sample)
         {
             if (log == null || panel == null || stage == Stage.Participant || stage == Stage.Error)
@@ -782,7 +833,7 @@ namespace ColorGrain.Search
                 finishedUtc = StudyProtocol.UtcNow(), completed = completed, frames = loggedFrames,
                 taskFrames = taskFrames, longTaskFrames = longTaskFrames,
                 longFrameMilliseconds = search.longFrameMilliseconds, clampedChannelFrames = clampedFrames,
-                gazeSamples = gazeSamples, clockSamples = clockSamples
+                gazeSamples = gazeSamples, clockSamples = clockSamples, responses = responses
             });
             log.Flush(true);
         }
@@ -900,6 +951,7 @@ namespace ColorGrain.Search
             stick?.Dispose();
             confirm?.Dispose();
             alignPause?.Dispose();
+            response?.Dispose();
             neon?.Dispose();
             log?.Dispose();
             panel?.Dispose();

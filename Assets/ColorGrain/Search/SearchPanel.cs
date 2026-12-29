@@ -6,7 +6,7 @@ using UnityEngine.XR;
 
 namespace ColorGrain.Search
 {
-    // World-fixed planar panel with a uniform background and one quad per disc.
+    // World-fixed planar panel with a uniform or mosaic background and one quad per disc.
     // Disc geometry is defined in visual angle from the aligned eye position.
     internal sealed class SearchPanel : IDisposable
     {
@@ -25,6 +25,9 @@ namespace ColorGrain.Search
         private readonly float outlineDegrees;
         private readonly List<Vector4> colorData = new List<Vector4>();
         private readonly List<Vector4> shapeData = new List<Vector4>();
+        private readonly List<Vector2> panelUv = new List<Vector2>();
+        private readonly Vector2 panelMetres;
+        private Texture2D mosaicTexture;
         private int itemCount;
         private int markerCount;
         private float markerRadiusDegrees;
@@ -40,6 +43,7 @@ namespace ColorGrain.Search
             panel.SetParent(root, false);
             float width = StudyProtocol.AngularDiameter(distance, settings.panelWidthDegrees);
             float height = StudyProtocol.AngularDiameter(distance, settings.panelHeightDegrees);
+            panelMetres = new Vector2(width, height);
 
             backgroundMesh = new Mesh { name = "Search background plane" };
             backgroundMesh.vertices = new[]
@@ -52,7 +56,8 @@ namespace ColorGrain.Search
             var backgroundColor = new List<Vector4>();
             for (int i = 0; i < 4; i++)
             {
-                backgroundShape.Add(new Vector4(-1f, 0f, 0f, 0f));
+                // zw carries the position on the panel for the mosaic, as in the disc layer.
+                backgroundShape.Add(new Vector4(-1f, 0f, i % 2, i / 2));
                 backgroundColor.Add(Vector4.zero);
             }
             backgroundMesh.SetUVs(1, backgroundColor);
@@ -116,6 +121,7 @@ namespace ColorGrain.Search
             var triangles = new int[6 * total];
             colorData.Clear();
             shapeData.Clear();
+            panelUv.Clear();
 
             for (int index = 0; index < total; index++)
             {
@@ -140,10 +146,12 @@ namespace ColorGrain.Search
                     float a = corner % 2 == 0 ? -1f : 1f;
                     float b = corner < 2 ? -1f : 1f;
                     Vector2 position = centre + a * radialMetres * radial + b * tangentialMetres * tangential;
+                    var uv = new Vector2(position.x / panelMetres.x + .5f, position.y / panelMetres.y + .5f);
                     vertices.Add(new Vector3(position.x, position.y, 0f));
                     offsets.Add(new Vector2(a * extent, b * extent));
                     colorData.Add(Vector4.zero);
-                    shapeData.Add(new Vector4(0f, outlineDegrees, 0f, 0f));
+                    panelUv.Add(uv);
+                    shapeData.Add(new Vector4(0f, outlineDegrees, uv.x, uv.y));
                 }
                 int v = 4 * index;
                 int t = 6 * index;
@@ -165,6 +173,23 @@ namespace ColorGrain.Search
             dirty = false;
         }
 
+        // Uploads the static mosaic once. ShowStimulus decides how much of it is visible.
+        public void SetMosaic(SearchMosaic.Image image)
+        {
+            if (mosaicTexture != null)
+                UnityEngine.Object.Destroy(mosaicTexture);
+            // An sRGB texture, so samples arrive in the same space as the decoded disc colors.
+            mosaicTexture = new Texture2D(image.width, image.height, TextureFormat.RGBA32, true, false)
+            {
+                name = "Search mosaic (runtime)", filterMode = FilterMode.Trilinear,
+                wrapMode = TextureWrapMode.Clamp, anisoLevel = 4
+            };
+            mosaicTexture.SetPixels32(image.pixels);
+            mosaicTexture.Apply(updateMipmaps: true, makeNoLongerReadable: true);
+            backgroundMaterial.SetTexture("_MosaicTexture", mosaicTexture);
+            discMaterial.SetTexture("_MosaicTexture", mosaicTexture);
+        }
+
         public void Recenter(Transform eye)
         {
             Quaternion rotation = Quaternion.LookRotation(eye.forward, eye.up);
@@ -180,11 +205,15 @@ namespace ColorGrain.Search
             SetText(footer, status);
         }
 
-        public void ShowStimulus(Vector3 backgroundSrgb, string status)
+        // mosaicWeight blends the uniform color toward the mosaic. It has no effect without SetMosaic.
+        public void ShowStimulus(Vector3 backgroundSrgb, string status, float mosaicWeight = 0f)
         {
             Vector4 background = RenderRgb(backgroundSrgb, 1f);
+            float weight = mosaicTexture != null ? Mathf.Clamp01(mosaicWeight) : 0f;
             backgroundMaterial.SetFloat("_Mode", 1f);
             discMaterial.SetFloat("_Mode", 1f);
+            backgroundMaterial.SetFloat("_MosaicWeight", weight);
+            discMaterial.SetFloat("_MosaicWeight", weight);
             backgroundMaterial.SetVector("_BackgroundRgb", background);
             discMaterial.SetVector("_BackgroundRgb", background);
             SetText(body, "");
@@ -214,11 +243,11 @@ namespace ColorGrain.Search
         private void SetDisc(int index, Vector3 srgb, float radiusDegrees, float visibility)
         {
             Vector4 color = RenderRgb(srgb, Mathf.Clamp01(visibility));
-            var shape = new Vector4(radiusDegrees, outlineDegrees, 0f, 0f);
             for (int corner = 0; corner < 4; corner++)
             {
+                Vector2 uv = panelUv[4 * index + corner];
                 colorData[4 * index + corner] = color;
-                shapeData[4 * index + corner] = shape;
+                shapeData[4 * index + corner] = new Vector4(radiusDegrees, outlineDegrees, uv.x, uv.y);
             }
             dirty = true;
         }
@@ -277,6 +306,8 @@ namespace ColorGrain.Search
             UnityEngine.Object.Destroy(discMesh);
             UnityEngine.Object.Destroy(backgroundMaterial);
             UnityEngine.Object.Destroy(discMaterial);
+            if (mosaicTexture != null)
+                UnityEngine.Object.Destroy(mosaicTexture);
             UnityEngine.Object.Destroy(panel.gameObject);
         }
 

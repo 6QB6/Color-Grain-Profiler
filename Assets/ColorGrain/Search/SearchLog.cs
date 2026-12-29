@@ -67,6 +67,7 @@ namespace ColorGrain.Search
         public int clampedChannelFrames;
         public int gazeSamples;
         public int clockSamples;
+        public int responses;
     }
 
     [Serializable]
@@ -107,6 +108,7 @@ namespace ColorGrain.Search
         private readonly StreamWriter frames;
         private readonly StreamWriter targets;
         private readonly StreamWriter gaze;
+        private readonly StreamWriter responses;
         private readonly StreamWriter sync;
         private readonly StreamWriter events;
         private readonly StringBuilder line = new StringBuilder(512);
@@ -169,6 +171,10 @@ namespace ColorGrain.Search
             targets = Open("targets_state.csv", "frame,phase,target_id,weight");
             gaze = Open("gaze_rt.csv", "frame,unix_ms,device_ms,worn,origin_head_x,origin_head_y,origin_head_z,"
                 + "dir_head_x,dir_head_y,dir_head_z,on_panel,panel_x_deg,panel_y_deg");
+            // One row per found-it press. input_unity_s is the Input System's time stamp of the device
+            // state that carried the press, on the unity_s time line, or -1 when it is unknown.
+            responses = Open("responses.csv", "frame,unix_ms,unity_s,input_unity_s,control,phase,task_s,block,"
+                + "color_id,transition,array_visibility,active_targets,target_ids");
             sync = Open("sync.jsonl", null);
             events = Open("events.jsonl", null);
         }
@@ -255,6 +261,32 @@ namespace ColorGrain.Search
             }
         }
 
+        public void Response(int frame, double unixMs, double unitySeconds, double inputUnitySeconds, string control,
+            string phase, double taskSeconds, SearchEvaluator evaluator, int colorId, float arrayVisibility)
+        {
+            line.Length = 0;
+            line.Append(frame).Append(',');
+            Number(unixMs, "F3").Append(',');
+            Number(unitySeconds, "F5").Append(',');
+            Number(inputUnitySeconds, "F5").Append(',');
+            line.Append(control.Replace(',', ';')).Append(',').Append(phase).Append(',');
+            Number(taskSeconds, "F5").Append(',');
+            if (evaluator != null)
+            {
+                line.Append(evaluator.BlockIndex).Append(',').Append(colorId).Append(',');
+                Number(evaluator.TransitionWeight, "F5").Append(',');
+                Number(arrayVisibility, "F4").Append(',');
+                line.Append(evaluator.ActiveTargets.Count).Append(',');
+                // Targets on screen in this frame, by targetId, joined with a vertical bar.
+                for (int i = 0; i < evaluator.ActiveTargets.Count; i++)
+                    line.Append(i == 0 ? "" : "|").Append(evaluator.ActiveTargets[i]);
+            }
+            else
+                line.Append(",,,,");
+            line.Append('\n');
+            Flush(responses);
+        }
+
         public void Gaze(int frame, double unixMs, GazeSource.Sample sample, bool onPanel, Vector2 panelDegrees)
         {
             line.Length = 0;
@@ -292,7 +324,7 @@ namespace ColorGrain.Search
         // Hands buffered lines to the operating system. With durable set, also waits for the disk.
         public void Flush(bool durable)
         {
-            foreach (StreamWriter writer in new[] { frames, targets, gaze, sync, events })
+            foreach (StreamWriter writer in new[] { frames, targets, gaze, responses, sync, events })
             {
                 writer.Flush();
                 if (durable)
@@ -302,7 +334,7 @@ namespace ColorGrain.Search
 
         public void Dispose()
         {
-            foreach (StreamWriter writer in new[] { frames, targets, gaze, sync, events })
+            foreach (StreamWriter writer in new[] { frames, targets, gaze, responses, sync, events })
                 writer.Dispose();
         }
     }

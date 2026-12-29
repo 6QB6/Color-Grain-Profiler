@@ -4,6 +4,8 @@ using UnityEngine;
 
 namespace ColorGrain.Search
 {
+    public enum SearchBackground { Uniform = 0, Mosaic = 1 }
+
     // Open-loop foraging search. Nothing here depends on gaze: the whole stimulus
     // is a function of the plan and the task clock.
     [Serializable]
@@ -17,6 +19,20 @@ namespace ColorGrain.Search
         public float gridPitchDegrees = 4.4f;
         public int[] rowCounts = { 9, 8, 9, 8, 9, 8, 9 };
         public float positionJitterDegrees = .3f;
+
+        [Header("Background")]
+        [Tooltip("Uniform: the linear-light mean of the Profiler palette. Mosaic: a static Voronoi pattern of "
+            + "that palette. Use one choice for every participant of a study.")]
+        public SearchBackground background = SearchBackground.Uniform;
+        [Tooltip("Voronoi cells across and down the panel.")]
+        public Vector2Int mosaicGrid = new Vector2Int(38, 26);
+        public int mosaicSeed = 41167;
+        [Tooltip("Distance from a cell border over which its dark line fades out, in arcminutes at the panel "
+            + "centre. The Profiler fades over one display pixel, about 2.4 arcminutes on Quest 3. Zero removes the lines.")]
+        public float mosaicOutlineArcminutes = 2.4f;
+        [Range(0f, 1f)] public float mosaicOutlineDarkness = .65f;
+        [Tooltip("Width in pixels of the mosaic texture, which is rendered once at start-up.")]
+        public int mosaicTextureWidth = 2048;
 
         [Header("Color")]
         [Tooltip("Space of the adjustment axis. Use the protocol of the Profiler run that supplies the reference radii.")]
@@ -40,6 +56,14 @@ namespace ColorGrain.Search
         [Header("Size control targets")]
         [Range(0f, .5f)] public float sizeTargetFraction = .12f;
         public float[] sizeIncrements = { .06f, .10f, .15f };
+
+        [Header("Found-it response (recorded only: the display never reacts)")]
+        [Tooltip("Controller buttons the participant presses on finding a target, without aiming. "
+            + "Leave empty to run without a response.")]
+        public string[] responseBindings =
+        {
+            "<XRController>{RightHand}/triggerPressed", "<XRController>{LeftHand}/triggerPressed"
+        };
 
         [Header("Schedule")]
         public float fadeInSeconds = 1f;
@@ -113,13 +137,20 @@ namespace ColorGrain.Search
                 && practiceMultiples.Length > 0 && validationDotDegrees > 0f && validationDotSeconds > 0f
                 && validationFadeSeconds >= 0f && headSyncSeconds >= 0f && neonHttpPort > 0
                 && neonTimeEchoPort > 0 && clockSyncIntervalSeconds > 0f && flushIntervalSeconds > 0f
-                && longFrameMilliseconds > 0f;
+                && longFrameMilliseconds > 0f
+                && (background == SearchBackground.Uniform || background == SearchBackground.Mosaic)
+                && mosaicGrid.x >= 2 && mosaicGrid.x <= 256 && mosaicGrid.y >= 2 && mosaicGrid.y <= 256
+                && mosaicOutlineArcminutes >= 0f && mosaicOutlineDarkness >= 0f && mosaicOutlineDarkness <= 1f
+                && mosaicTextureWidth >= 256 && mosaicTextureWidth <= 4096 && responseBindings != null;
             if (!ok)
                 throw new ArgumentException("Invalid search settings. See README for supported values.");
 
             foreach (int count in rowCounts)
                 if (count < 1)
                     throw new ArgumentException("Every disc row needs at least one disc.");
+            foreach (string binding in responseBindings)
+                if (string.IsNullOrWhiteSpace(binding))
+                    throw new ArgumentException("Response bindings must not be blank.");
             foreach (float multiple in colorMultiples)
                 if (multiple <= backgroundMultipleRange)
                     throw new ArgumentException("Color target multiples must exceed the background range.");
@@ -240,7 +271,11 @@ namespace ColorGrain.Search
         public string offsetModel;
         public string radiusUnits;
         public string paletteId;
+        // "uniform" or "mosaic". backgroundSrgb is the uniform color and the linear-light mean of the mosaic cells.
+        public string backgroundKind;
         public Vector3 backgroundSrgb;
+        // What the participant was asked to press on finding a target. Empty when no response is collected.
+        public string[] responseBindings;
         public string radiiSource;
         public float[] referenceRadii;
         public SearchSettings settings;
@@ -365,7 +400,9 @@ namespace ColorGrain.Search
                     : "c + m * R(c) * u in gamma-encoded sRGB",
                 radiusUnits = oklch ? "local Oklab distance at the reference" : "gamma-encoded sRGB distance",
                 paletteId = study.paletteId,
-                backgroundSrgb = MeanPaletteSrgb(study.paletteSrgb), radiiSource = radiiSource,
+                backgroundKind = settings.background == SearchBackground.Mosaic ? "mosaic" : "uniform",
+                backgroundSrgb = MeanPaletteSrgb(study.paletteSrgb),
+                responseBindings = (string[])settings.responseBindings.Clone(), radiiSource = radiiSource,
                 referenceRadii = (float[])radii.Clone(), settings = settings
             };
             plan.items = MakeItems(settings, random);

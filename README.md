@@ -103,12 +103,14 @@ For OKLCH, the analysis builds 12 symmetric tangent endpoints from the six measu
 
 The display is open loop. Nothing on screen reacts to gaze or to buttons while the task runs. The whole stimulus is a function of the saved schedule and the task clock, so every participant with the same schedule sees the same frames.
 
+The participant looks at each target found and pulls a controller trigger once, without aiming. The press is only recorded (see [Found-it response](#found-it-response)).
+
 ### Stimulus
 
 | Item | Default |
 | --- | --- |
 | Panel | Fixed planar panel at 1.25 m spanning 40° × 28°, black surroundings, same alignment procedure and tolerances as the Profiler. |
-| Background | Uniform. The mean of the 16 mosaic palette colors, averaged in linear light and encoded back to sRGB. |
+| Background | Uniform by default: the mean of the 16 mosaic palette colors, averaged in linear light and encoded back to sRGB. A static mosaic of the same palette can be selected instead (see [Background](#background)). |
 | Discs | 60 filled discs with a 2.2° diameter and a 4 arcmin black outline on a hexagonal grid with a 4.4° pitch (rows of 9, 8, 9, 8, 9, 8, 9) and a per-run position jitter of ±0.3°. Discs are always visible. |
 | Geometry | Disc positions use `d·tan(θ)` per axis from the aligned eye position. Disc shape is corrected for oblique viewing so that each disc subtends its nominal angle to within 1% anywhere on the panel. |
 | Colors | Gamma-encoded sRGB, decoded once on the CPU as on the Profiler panel. Every disc shows the Profiler's comparison color at `t = m·R(c)` on the selected axis, where `c` is the current reference color, `R(c)` the reference radius for that color and `m` a signed multiple. On an OKLCH axis this is the sRGB color of `LCH(c) + m·R(c)·step`, with `R(c)` in local Oklab distance. On the Hue axis lightness and chroma stay fixed and the hue angle changes by `m·R(c)/C` radians. On an RGB axis the color is `c + m·R(c)·u` with `R(c)` in sRGB units. |
@@ -137,6 +139,29 @@ On the Hue axis with the default radius, 333 of the 360 combinations of color, m
 
 Both default radii are placeholders until pilot data exist.
 
+### Found-it response
+
+On finding a target the participant looks at it and pulls the trigger of either controller once. The controller is not aimed, and the display does not react: there is no feedback and the target stays as scheduled. Each press is written to `responses.csv` with its time, the task time and the targets that were on screen, and is sent to the Companion recording as a `cgs.response` event.
+
+The press does not say which disc it refers to. The analysis assigns it to the disc the participant was looking at around the press, so the instruction asks for the press while looking at the disc. A press with the gaze on a non-target disc counts as a false alarm.
+
+Controller input is read once per frame, so `unix_ms` has the resolution of one frame. `input_unity_s` is the Input System's time stamp for the same press.
+
+`Search → Response Bindings` holds the buttons, by default both triggers. With an empty list the task collects no response and the instruction tells the participant not to press anything. In keyboard debugging the space bar stands in for the trigger.
+
+### Background
+
+`Search → Background` selects the panel background during the task.
+
+- **Uniform** (default): one color, the linear-light mean of the Profiler's mosaic palette.
+- **Mosaic**: a static Voronoi mosaic of that palette, as on the Profiler panel but frozen. `Mosaic Grid` sets the number of cells (38 × 26, about 1° each), `Mosaic Seed` the pattern, and `Mosaic Outline Arcminutes` and `Mosaic Outline Darkness` the dark cell borders. The pattern is rendered once at start-up into a texture `Mosaic Texture Width` pixels wide, so it never moves or changes color.
+
+The mosaic is the same for every participant and run with the same settings. Its mean is about 4% darker in linear light than the uniform color because of the cell borders. Gaze validation and alignment always use a plain background.
+
+With the mosaic each disc sits in a different local surround, which can shift its apparent color. `background.json` therefore lists the mean color of the pattern in a ring around every disc. Use one background for all participants of a study.
+
+The background and the response setting do not change the schedule: the same participant ID and run index give the same discs and targets either way.
+
 ### Session flow
 
 1. Participant ID and panel alignment. Alignment shows the discs in light gray on a dark panel.
@@ -154,6 +179,8 @@ Set these on the `Color Grain Search` component before opening a participant ID.
 
 - `Search → Axis Space` and `Search → Axis Id`: the axis of the color targets. The default is OKLCH with axis 1, Hue. OKLCH axes are 1 Hue, 2 Chroma, 3 Lightness, 4 H+C, 5 H+L and 6 C+L. RGB axes are 1–7 in the order listed above. The participant ID screen shows the selected axis.
 - `Search → Color Ids`: optional subset of reference colors. Blocks stretch to fill the task. The gray references (IDs 1, 14, 27, 28 and 35) are only allowed on the Lightness axis and the RGB axes.
+- `Search → Background`, `Search → Response Bindings`: see [Background](#background) and [Found-it response](#found-it-response).
+- `Search → Size Target Fraction`: share of targets that change size instead of color, 0.12 by default.
 - `Search → Neon Host`: IP address of the Neon Companion phone. See below.
 - Reference radii: put `reference_radii.json` in `Application.persistentDataPath/ColorGrainExperiment/`. Without it every color uses `Default Oklch Reference Radius` (0.025 in Oklab distance) on an OKLCH axis and `Default Reference Radius` (0.06 in sRGB units) on an RGB axis.
 
@@ -171,7 +198,7 @@ Each run of a participant gets the next run index, and the schedule seed is deri
 
 The Neon Companion recording at 200 Hz is the primary gaze record. The app does not need real-time gaze.
 
-- **Recording control, events and clock offset** need no extra package. Set `Neon Host`. The app then starts a Companion recording when the participant is opened, stops it at the end, sends events named `cgs.*` (phase start and end, each color block, break, resume, validation points, head synchronization), and estimates the clock offset every 15 s with the Companion time echo service. Each estimate uses the five shortest of 20 round trips. If the phone cannot be reached the task still runs. Start the recording on the phone by hand in that case.
+- **Recording control, events and clock offset** need no extra package. Set `Neon Host`. The app then starts a Companion recording when the participant is opened, stops it at the end, sends events named `cgs.*` (phase start and end, each color block, break, resume, validation points, head synchronization, each found-it press), and estimates the clock offset every 15 s with the Companion time echo service. Each estimate uses the five shortest of 20 round trips. If the phone cannot be reached the task still runs. Start the recording on the phone by hand in that case.
 - **Real-time gaze logging** is optional and uses the Neon XR Core package. Add `https://github.com/pupil-labs/neon-xr.git?path=/com.pupil-labs.neon-xr.core` in the Package Manager, place its `NeonXR` prefab in the scene, add a `Neon Gaze Source` component, and add `COLOR_GRAIN_NEON_XR` to **Player Settings → Scripting Define Symbols**. Samples arrive once per Unity frame and are written unfiltered to `gaze_rt.csv`. They are also used for the on-screen validation error.
 - For Android builds set **Player Settings → Internet Access** to **Require**. The headset and the phone must be on the same network.
 
@@ -181,26 +208,30 @@ Files are written to `study/<ID>/search/<runId>/` or `debug/<ID>/search/<runId>/
 
 | File | Contents |
 | --- | --- |
-| `plan.json` | All settings, the axis space (`axisSpace` is 0 for RGB and 1 for OKLCH, as in the Profiler plan) and axis, the 60 disc positions in degrees with their background multiples, the background color, the reference radii with their units and source, both phases with their color blocks (reference color, OKLCH reference and step on OKLCH axes, radius and gamut interval) and every target (onset, disc, kind, signed multiple or size increment), exclusions, and seeds. |
+| `plan.json` | All settings, the axis space (`axisSpace` is 0 for RGB and 1 for OKLCH, as in the Profiler plan) and axis, the 60 disc positions in degrees with their background multiples, the background kind and color, the response bindings, the reference radii with their units and source, both phases with their color blocks (reference color, OKLCH reference and step on OKLCH axes, radius and gamut interval) and every target (onset, disc, kind, signed multiple or size increment), exclusions, and seeds. |
 | `run.json` | Headset, refresh rate, resolution, rendering settings, gaze source, Companion address, calibration notes. |
 | `frames.csv` | One row per frame from the first alignment on: clock, stage, task time, color block, transition weight, base color, radius in the units of the axis, number of targets on screen, array visibility, head pose, eye-to-panel distance. |
 | `targets_state.csv` | One row per frame and target on screen with the envelope weight. |
+| `responses.csv` | One row per found-it press during practice and the main task: frame, clock, the Input System time stamp, the control that was pressed, phase, task time, color block, transition weight, array visibility, and the IDs of the targets on screen (`target_ids`, joined with a vertical bar). |
+| `background.json` | Only with the mosaic: grid, seed, border settings, texture size, the mean color of the pattern, and its mean color in a ring around each disc (from the outline of the largest disc to 1.1° beyond). |
 | `gaze_rt.csv` | Real-time gaze samples as received, with the intersection on the panel in degrees. |
 | `sync.jsonl` | Clock offset estimates (local minus Companion) with the shortest round trip. |
 | `events.jsonl` | Alignments with the panel pose, markers, interruptions, and Companion replies. |
 | `validation_pre.json`, `validation_post.json` | Onset and offset of each validation dot and, with real-time gaze, the mean angular error. |
-| `summary.json` | Frame counts, frames longer than 12 ms during the task, gaze and clock sample counts. |
+| `summary.json` | Frame counts, frames longer than 12 ms during the task, gaze and clock sample counts, number of found-it presses. |
 
 `unix_ms` columns use one clock: UTC at start-up plus a monotonic stopwatch. Lines are flushed every 5 s and synced to disk at breaks, interruptions and the end.
 
 ### Verification
 
-- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes in both spaces and checks disc spacing, block timing, target separation and reuse, sign and region balance, that a color shows every multiple before one repeats, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal the Profiler's comparison color at `t = m·R`, that the same seed reproduces a schedule, and that out-of-gamut offsets are excluded.
+- **Tools → Color Grain → Verify Search Protocol** builds schedules for several participants, runs and axes in both spaces and checks disc spacing, block timing, target separation and reuse, sign and region balance, that a color shows every multiple before one repeats, the number of targets on screen, that every color at every sampled moment stays in gamut, that plateau colors equal the Profiler's comparison color at `t = m·R`, that the same seed reproduces a schedule, that out-of-gamut offsets are excluded, that the background and response settings leave the schedule unchanged, and that the mosaic is deterministic with a mean close to the uniform background.
 - The same checks run on the actual plan every time a participant is opened.
 
 Check on the headset, because none of this can be verified in the Editor:
 
 - [ ] No flicker or jump at target onset and offset, at base color transitions, at the break, or when the task starts.
+- [ ] A trigger pull during the task adds one row to `responses.csv` and changes nothing on screen.
+- [ ] With `Background` set to Mosaic the pattern is sharp, does not shimmer with small head movements, and disc edges show no fringe against it.
 - [ ] Both eyes show the same colors and the disc outlines are continuous.
 - [ ] Discs near the panel edge match the color of central discs (lens periphery).
 - [ ] `run.json` reports the intended refresh rate. The app records the rate and does not request one. Set 120 Hz in the headset or with `adb shell setprop debug.oculus.refreshRate 120`.
